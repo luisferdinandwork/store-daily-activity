@@ -87,6 +87,10 @@ export interface StoreClosingRow {
 
   /** Held and not fixed yet — Finance can mark the statement as posted. */
   canFix: boolean;
+
+  /** Finance / IT corrections of the money figures (Koreksi Store Closing); 0 = as the store typed it. */
+  correctionCount: number;
+  lastCorrection: { at: string; byName: string; role: 'finance' | 'it' } | null;
 }
 
 // ─── Statement state ─────────────────────────────────────────────────────────

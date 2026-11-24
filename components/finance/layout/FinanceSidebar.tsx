@@ -24,6 +24,8 @@
 //   Operations
 //     Store Closing ▸ Review    /finance/store-closing       (EDC per bank × method, Indodana photo, Z-Report & EDC photo, statement posted / on hold)
 //                   ▸ Report    /finance/store-closing/report (daily money per store: cash from Setoran + card from the closing, Excel)
+//     Koreksi Store Closing > Koreksi         /finance/store-closing-correction  (change EDC / OP/ME/VOUCHER / Sales Cash with a reason + proof)
+//                             Riwayat Koreksi /finance/store-closing-correction/history (every correction, before → after)
 //     Daily Report All Store    /finance/store-sheet         (pick a store → Excel-style daily sheet: Setoran cash, every bank × method, OP/ME/VOUCHER)
 //     Sales Return              /finance/sales-returns       (receipt number + photos the stores filed, by store / period)
 //
@@ -143,6 +145,14 @@ const NAV: NavSection[] = [
         children: [
           { href: '/finance/store-closing', label: 'Review', exact: true },
           { href: '/finance/store-closing/report', label: 'Report' },
+        ],
+      },
+      {
+        label: 'Koreksi Store Closing',
+        icon: Eraser,
+        children: [
+          { href: '/finance/store-closing-correction', label: 'Koreksi', exact: true },
+          { href: '/finance/store-closing-correction/history', label: 'Riwayat Koreksi' },
         ],
       },
       { href: '/finance/store-sheet', label: 'Daily Report All Store', icon: Table2 },

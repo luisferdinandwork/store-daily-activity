@@ -20,6 +20,7 @@ import { TD as OPS_TD, TH as OPS_TH } from '@/components/ops/petty-cash/shared';
 import type { KpiItem } from '@/components/finance/shared/sheet-kit';
 import {
   fmtSalesReturnWhen,
+  fmtTransactionDate,
   salesReturnPhotos,
   type SalesReturnRow,
   type SalesReturnSummary,
@@ -140,11 +141,12 @@ export function SalesReturnsTable({
   const v = VARIANT[variant];
 
   return (
-    <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left">
+    <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-left">
       <thead>
         <tr>
           <th className={cn(v.th, 'w-11 text-center')}>No</th>
-          <th className={cn(v.th, 'text-left')}>Tanggal</th>
+          <th className={cn(v.th, 'text-left')} title="Hari retur dilakukan, diisi karyawan">Tgl Transaksi</th>
+          <th className={cn(v.th, 'text-left')} title="Saat retur diunggah ke PRISM (WIB)">Tgl Dibuat</th>
           <th className={cn(v.th, 'text-left')}>Kode</th>
           <th className={cn(v.th, 'text-left')}>Nama Toko</th>
           <th className={cn(v.th, 'text-left')}>No. Struk Lama</th>
@@ -161,6 +163,9 @@ export function SalesReturnsTable({
           } : undefined}
             className={cn('bg-white text-[13px] transition-colors', v.rowHover, onOpenDetail && 'cursor-pointer')}>
             <td className={cn(SHEET_ROW_HEAD, 'w-11')}>{startIndex + i + 1}</td>
+            <td className={cn(v.td, 'w-32 whitespace-nowrap', r.transactionDate ? 'font-medium text-slate-900' : 'text-xs italic text-slate-400')}>
+              {fmtTransactionDate(r.transactionDate)}
+            </td>
             <td className={cn(v.td, 'w-44 whitespace-nowrap text-slate-600')}>{fmtSalesReturnWhen(r.createdAt)}</td>
             <td className={cn(v.td, 'w-24 whitespace-nowrap font-mono text-xs font-semibold text-slate-600')}>
               {r.storeNo}

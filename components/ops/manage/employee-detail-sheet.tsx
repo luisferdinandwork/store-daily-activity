@@ -34,7 +34,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -237,21 +236,18 @@ function EditForm({
   const [employeeTypeId, setEmployeeTypeId] = useState<string>(
     employee.employeeTypeId ? String(employee.employeeTypeId) : '',
   );
-  const [isActive, setIsActive] = useState(employee.isActive);
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setName(employee.name);
     setEmployeeTypeId(employee.employeeTypeId ? String(employee.employeeTypeId) : '');
-    setIsActive(employee.isActive);
     setNewPassword('');
   }, [employee]);
 
   const dirty =
     name.trim() !== employee.name ||
     employeeTypeId !== (employee.employeeTypeId ? String(employee.employeeTypeId) : '') ||
-    isActive !== employee.isActive ||
     newPassword.length > 0;
 
   async function handleSave() {
@@ -272,7 +268,6 @@ function EditForm({
         body: JSON.stringify({
           name: name.trim(),
           employeeTypeId: employeeTypeId ? Number(employeeTypeId) : undefined,
-          isActive,
           ...(newPassword ? { password: newPassword } : {}),
         }),
       });
@@ -313,16 +308,6 @@ function EditForm({
               ))}
             </SelectContent>
           </Select>
-        </div>
-
-        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-3">
-          <div>
-            <p className="text-sm font-bold text-slate-800">Status aktif</p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              {isActive ? 'Karyawan dapat login dan bekerja.' : 'Karyawan tidak dapat login.'}
-            </p>
-          </div>
-          <Switch checked={isActive} onCheckedChange={setIsActive} />
         </div>
 
         <div>

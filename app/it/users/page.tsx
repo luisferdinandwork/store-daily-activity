@@ -161,7 +161,17 @@ function UserFormSheet({
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data?.error ?? 'Failed to save user.');
 
-      toast.success(mode === 'create' ? 'User created.' : 'User updated.');
+      const d = data.deactivation as
+        | { schedule: { removedDays: number }; targets: { removed: number } }
+        | null
+        | undefined;
+      toast.success(
+        mode === 'create'
+          ? 'User created.'
+          : d
+            ? `User deactivated — ${d.schedule.removedDays} schedule day(s) and ${d.targets.removed} target roster row(s) removed.`
+            : 'User updated.',
+      );
       onSaved();
       onClose();
     } catch (err) {
@@ -326,6 +336,17 @@ function UserFormSheet({
               <span>{isActive ? 'Active' : 'Deactivated'}</span>
               <span className="text-xs font-normal opacity-70">Tap to {isActive ? 'deactivate' : 'reactivate'}</span>
             </button>
+          )}
+          {mode === 'edit' && user?.isActive && !isActive && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
+              <p className="font-semibold">On save, this account:</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <li>can no longer log in, and disappears from every Ops, Finance and Audit list;</li>
+                <li>is removed from every schedule from today on, with those days&apos; tasks (days with attendance stay);</li>
+                <li>leaves the sales-target roster from this month on — the rest of the store goes back to the default %.</li>
+              </ul>
+              <p className="mt-1">Past attendance, tasks and recorded sales are kept. Reactivating does not put the schedule or target back.</p>
+            </div>
           )}
         </div>
 

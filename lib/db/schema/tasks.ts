@@ -1040,6 +1040,55 @@ export const storeClosingEdcEntries = pgTable('store_closing_edc_entries', {
   uniqueCell: unique('store_closing_edc_entries_cell_unique').on(t.taskId, t.bank, t.method),
 }));
 
+/**
+ * Finance / IT corrections of a Store Closing's money figures
+ * (lib/db/utils/store-closing-correction.ts, rules in lib/store-closing-correction.ts).
+ * The closing itself (store_closing_tasks + store_closing_edc_entries) is
+ * overwritten in place, so reports read the corrected numbers; this table is the
+ * only record of what the store typed. One row per correction: the figures
+ * before and after, the reason, optional proof files (Berita Acara, …) and who
+ * made it, as which role.
+ */
+export interface StoreClosingSnapshotJson {
+  /** Filled cells only, as in store_closing_edc_entries. */
+  entries: { bank: string; method: string; amount: number }[];
+  /** OP/ME/VOUCHER; null = not filled in. */
+  opMeVoucher: number | null;
+  /** Sales Cash; null = not filled in. */
+  salesCash: number | null;
+}
+
+export interface StoreClosingCorrectionAttachmentJson {
+  url: string;
+  /** File name as uploaded (shown only). */
+  name: string;
+  kind: 'image' | 'pdf';
+}
+
+export const storeClosingCorrections = pgTable('store_closing_corrections', {
+  id: serial('id').primaryKey(),
+
+  taskId: integer('task_id').references(() => storeClosingTasks.id, { onDelete: 'cascade' }).notNull(),
+  storeId: integer('store_id').references(() => stores.id).notNull(),
+  /** Day bucket of the corrected closing (copy of store_closing_tasks.date). */
+  date: timestamp('date').notNull(),
+
+  reason: text('reason').notNull(),
+  before: jsonb('before').$type<StoreClosingSnapshotJson>().notNull(),
+  after: jsonb('after').$type<StoreClosingSnapshotJson>().notNull(),
+  attachments: jsonb('attachments').$type<StoreClosingCorrectionAttachmentJson[]>().default([]).notNull(),
+
+  correctedBy: text('corrected_by').references(() => users.id).notNull(),
+  /** The role the correction was made as. */
+  correctedRole: text('corrected_role').$type<'finance' | 'it'>().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  storeIdx: index('store_closing_corrections_store_idx').on(t.storeId, t.createdAt),
+  taskIdx: index('store_closing_corrections_task_idx').on(t.taskId),
+}));
+
+export type StoreClosingCorrection = typeof storeClosingCorrections.$inferSelect;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // BOTH SHIFTS — PERSONAL TASKS
 // ─────────────────────────────────────────────────────────────────────────────

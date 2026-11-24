@@ -74,6 +74,38 @@ export function validateSalesReturnReceipts(oldRaw: string, newRaw: string):
   return { ok: true, oldReceiptNumber: old?.value ?? null, newReceiptNumber: next.value };
 }
 
+// ─── Transaction date ────────────────────────────────────────────────────────
+
+/** How far back a return may be dated — a store files late, but not a year late. */
+export const TRANSACTION_DATE_MAX_DAYS_BACK = 90;
+
+/**
+ * The day the return was done at the till, as the employee picked it (YYYY-MM-DD,
+ * Jakarta). Required; not in the future, at most TRANSACTION_DATE_MAX_DAYS_BACK
+ * days back. `today` is injectable for tests.
+ */
+export function validateTransactionDate(raw: string, today = todayJakarta()):
+  | { ok: true; value: string }
+  | { ok: false; error: string } {
+  const value = raw.trim();
+  if (!value) return { ok: false, error: 'Tanggal transaksi retur wajib diisi.' };
+  if (!isIsoDay(value)) return { ok: false, error: 'Tanggal transaksi tidak valid.' };
+  if (value > today) return { ok: false, error: 'Tanggal transaksi tidak boleh setelah hari ini.' };
+  if (value < shiftDate(today, -TRANSACTION_DATE_MAX_DAYS_BACK)) {
+    return { ok: false, error: `Tanggal transaksi maksimal ${TRANSACTION_DATE_MAX_DAYS_BACK} hari yang lalu.` };
+  }
+  return { ok: true, value };
+}
+
+/** "09 Okt 2026" for a YYYY-MM-DD day; "Belum tercatat" for rows filed before the field existed. */
+export function fmtTransactionDate(day: string | null): string {
+  if (!day) return 'Belum tercatat';
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('id-ID', {
+    timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric',
+  });
+}
+
 export interface SalesReturnReceipts {
   /** Kept for legacy records, whose receipt type was never recorded. */
   receiptNumber: string;
@@ -114,6 +146,8 @@ export function parseImageUrls(raw: string | null | undefined): string[] {
 
 export interface EmployeeSalesReturn extends SalesReturnReceipts {
   id: number;
+  /** YYYY-MM-DD the return was done (typed); null on rows filed before it was asked. */
+  transactionDate: string | null;
   uploadedByName: string;
   /** Filed by the signed-in employee. */
   mine: boolean;
@@ -130,6 +164,8 @@ export interface SalesReturnRow extends SalesReturnReceipts {
   storeName: string;
   areaName: string;
   uploadedBy: string;
+  /** YYYY-MM-DD the return was done (typed by the employee); null on older rows. */
+  transactionDate: string | null;
   /** ISO instant of the upload. */
   createdAt: string;
 }
@@ -187,7 +223,8 @@ export interface SalesReturnQuery {
 export const SALES_RETURN_SEARCH_MAX = 60;
 
 export const SALES_RETURN_SORT_LABELS = {
-  date: 'Tanggal unggah',
+  date: 'Tanggal dibuat',
+  transaction: 'Tanggal transaksi',
   store: 'Nama toko',
   newReceipt: 'Nomor struk baru',
   oldReceipt: 'Nomor struk lama',

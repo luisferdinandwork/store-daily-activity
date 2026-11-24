@@ -12,7 +12,6 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
-  ClipboardCheck,
   FileCheck2,
   KeyRound,
   LayoutDashboard,
@@ -157,7 +156,6 @@ const NAV: NavSection[] = [
       { href: '/ops/schedules',  label: 'Schedules',  icon: Calendar },
       { href: '/ops/attendance', label: 'Attendance', icon: UserCheck },
       { href: '/ops/employees',  label: 'Employees',  icon: Users },
-      { href: '/ops/manage',     label: 'Manage',     icon: ClipboardCheck },
     ],
   },
   {

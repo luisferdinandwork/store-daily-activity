@@ -653,6 +653,8 @@ export async function listManageData(actorId: string): Promise<TransferResult<{
     .where(
       and(
         eq(users.roleId, employeeRoleId),
+        // Accounts IT turned inactive are left out of every Ops list.
+        eq(users.isActive, true),
         isNull(users.deletedAt),
         isHO ? undefined : inArray(stores.areaId, areaIds.length ? areaIds : [-1]),
         notHiddenStore(users.homeStoreId, hidden.storeIds),
@@ -923,7 +925,6 @@ async function assertEmployeeTypeAllowed(employeeTypeId: number): Promise<Transf
 export interface UpdateEmployeeInput {
   name?: string;
   employeeTypeId?: number;
-  isActive?: boolean;
   password?: string;
 }
 
@@ -965,10 +966,6 @@ export async function updateEmployeeBasics(
     const typeCheck = await assertEmployeeTypeAllowed(input.employeeTypeId);
     if (!typeCheck.success) return typeCheck;
     updates.employeeTypeId = input.employeeTypeId;
-  }
-
-  if (input.isActive !== undefined) {
-    updates.isActive = input.isActive;
   }
 
   if (input.password !== undefined) {

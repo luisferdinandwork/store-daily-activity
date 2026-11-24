@@ -1281,6 +1281,80 @@ export async function deleteMonthlySchedule(
   }
 }
 
+// ─── Unassigning a deactivated employee ───────────────────────────────────────
+// IT deactivating an account (lib/db/utils/user-deactivation.ts) takes the
+// employee off every schedule from today on, in every store: each employee-day
+// from today without attendance goes (shift, OFF, leave), together with its
+// own task rows — the same removeSchedulesWithin() path as a re-import, so
+// Finance's money records are unlinked, never deleted. Days with attendance
+// (incl. today, when they already checked in) stay as history, as does every
+// earlier day. A month left with no entries at all is removed too.
+
+export interface UserScheduleRemoval {
+  removedDays: number;
+  keptDays: number;
+  removedMonths: number;
+}
+
+export async function removeUserScheduleFrom(
+  userId: string,
+  fromDayKey: string = jakartaDateKey(new Date()),
+): Promise<UserScheduleRemoval> {
+  const from = jakartaDayRange(fromDayKey).start;
+
+  const out = await db.transaction(async (tx) => {
+    const entries = await tx
+      .select({ id: monthlyScheduleEntries.id, monthlyScheduleId: monthlyScheduleEntries.monthlyScheduleId })
+      .from(monthlyScheduleEntries)
+      .where(and(eq(monthlyScheduleEntries.userId, userId), gte(monthlyScheduleEntries.date, from)));
+    const entryIds = entries.map((e) => e.id);
+
+    const { daySchedules, lockedScheduleIds, lockedEntryIds } = await entryLocks(entryIds, tx);
+
+    // Working days materialised without an entry (older rows) count too.
+    const looseSchedules = await tx
+      .select({ id: schedules.id })
+      .from(schedules)
+      .where(and(eq(schedules.userId, userId), gte(schedules.date, from)));
+    const looseLocked = await lockedByAttendance(looseSchedules.map((s) => s.id), tx);
+
+    const removedSchedIds = [
+      ...daySchedules.filter((s) => !lockedScheduleIds.has(s.id)).map((s) => s.id),
+      ...looseSchedules.filter((s) => !looseLocked.has(s.id)).map((s) => s.id),
+    ];
+    const removedEntryIds = entryIds.filter((id) => !lockedEntryIds.has(id));
+
+    const removal = await removeSchedulesWithin(tx, removedSchedIds, { wipeAttendance: false });
+    if (removedEntryIds.length > 0)
+      await tx.delete(monthlyScheduleEntries).where(inArray(monthlyScheduleEntries.id, removedEntryIds));
+
+    // Months this left empty go too (a PIC import may then start them fresh).
+    const touchedMonths = [...new Set(entries.map((e) => e.monthlyScheduleId))];
+    let removedMonths = 0;
+    for (const monthId of touchedMonths) {
+      const [left] = await tx
+        .select({ id: monthlyScheduleEntries.id })
+        .from(monthlyScheduleEntries)
+        .where(eq(monthlyScheduleEntries.monthlyScheduleId, monthId))
+        .limit(1);
+      if (!left) {
+        await tx.delete(monthlySchedules).where(eq(monthlySchedules.id, monthId));
+        removedMonths++;
+      }
+    }
+
+    return {
+      removedDays: removedEntryIds.length,
+      keptDays: entryIds.length - removedEntryIds.length,
+      removedMonths,
+      photoUrls: removal.photoUrls,
+    };
+  });
+
+  await deleteTaskPhotos(out.photoUrls, `deactivate user ${userId}`);
+  return { removedDays: out.removedDays, keptDays: out.keptDays, removedMonths: out.removedMonths };
+}
+
 export async function createMonthlyScheduleEntry(
   storeId: number,
   yearMonth: string,
@@ -1317,11 +1391,12 @@ export async function createMonthlyScheduleEntry(
       };
 
     const [u] = await db
-      .select({ id: users.id })
+      .select({ id: users.id, isActive: users.isActive })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
     if (!u) return { success: false, error: "User not found." };
+    if (!u.isActive) return { success: false, error: "This employee's account is inactive." };
 
     const dateStart = startOfDay(date);
 

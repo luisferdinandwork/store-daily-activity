@@ -652,7 +652,12 @@ async function resolveEmployee(
 ): Promise<string | null> {
   const nik = emp.nik.trim();
   if (nik) {
-    const [u] = await db.select({ id: users.id }).from(users).where(eq(users.nik, nik)).limit(1);
+    // An account IT turned inactive is never scheduled again (it reads as unmatched).
+    const [u] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.nik, nik), eq(users.isActive, true)))
+      .limit(1);
     if (u) return u.id;
   }
 

@@ -18,10 +18,12 @@ import PanelPageHeader from '@/components/shared/PanelPageHeader';
 //
 // Same sheet layout as the other Finance pages: one row per store scheduled to
 // close on the chosen day, one column per bank (all methods added up) with a
-// totals row underneath; click a row for the bank × method breakdown, the
-// photos, the checklist and the hold history.
+// totals row underneath. No KPI tiles (removed by request) — the sheet is the
+// page. A row opens StoreClosingDetailModal: the zoomable Z-Report / Indodana
+// photo next to the store's figures, ‹ › to the previous / next store.
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
@@ -30,6 +32,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleCheck,
+  Eraser,
   FileSpreadsheet,
   ImageOff,
   Loader2,
@@ -38,7 +41,6 @@ import {
   Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { STATUS_LABELS as ISSUE_STATUS_LABELS } from '@/lib/issues';
 import {
   STATEMENT_META,
   STATEMENT_ORDER,
@@ -53,120 +55,53 @@ import {
 } from '@/lib/store-closing-review';
 import {
   EDC_BANKS,
-  EDC_METHODS,
-  EDC_METHOD_LABELS,
-  isSingleAmountBank,
   INDODANA_PHOTO_LABEL,
   OP_ME_VOUCHER_LABEL,
   summariseEdc,
-  type EdcSummary,
 } from '@/lib/store-closing-edc';
 import {
   SHEET_ROW_HEAD as ROW_HEAD,
   SHEET_TD as TD,
   SHEET_TH as TH,
   num,
-  rp,
 } from '@/components/finance/petty-cash/shared';
+import { CodeChips, DayNavigator } from '@/components/finance/shared/sheet-kit';
 import {
-  CodeChips,
-  DayNavigator,
-  KpiStrip,
-  PhotoLightbox,
-  type LightboxPhoto,
-} from '@/components/finance/shared/sheet-kit';
+  CorrectedChip,
+  IssueChip,
+  StatementBadge,
+  StoreClosingDetailModal,
+  ZREPORT_LABEL,
+  type ClosingLine as Line,
+} from '@/components/finance/store-closing/StoreClosingDetailModal';
 
-// No · Kode · Nama · Foto · Open Statement · one per bank · OP/ME/VOUCHER · Total · Alasan · Aksi · chevron
+// No · Kode · Nama · Foto · Open Statement · one per bank · OP/ME/VOUCHER · Total · Alasan · Aksi · Detail
 const COLS = 10 + EDC_BANKS.length;
-
-const ZREPORT_LABEL = 'Z-Report & EDC Settlement';
-
-interface Line {
-  row: StoreClosingRow;
-  state: StatementState;
-  edc: EdcSummary;
-}
-
-type PhotoKind = 'zreport' | 'indodana';
 
 // ─── Cells ───────────────────────────────────────────────────────────────────
 
-function StatementBadge({ state }: { state: StatementState }) {
-  const meta = STATEMENT_META[state];
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
-        meta.badge,
-      )}
-    >
-      {state === 'on_hold' ? <PauseCircle className="h-3 w-3" /> : <span className={cn('h-1.5 w-1.5 rounded-full', meta.dot)} />}
-      {meta.label}
-    </span>
-  );
-}
-
-/** A closing photo; degrades to an icon when the URL no longer loads. */
-function ClosingPhoto({
-  url,
-  label,
-  size,
-  onOpen,
-}: {
-  url: string | null;
-  label: string;
-  size: 'sm' | 'lg';
-  onOpen: () => void;
-}) {
+/** The row's Z-Report thumbnail; degrades to an icon when the URL no longer loads. */
+function ClosingThumb({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false);
-  const dim = size === 'sm' ? 'h-10 w-10' : 'h-40 w-40';
+  const box = 'flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border';
 
   if (!url) {
     return (
-      <span
-        title={`Foto ${label} belum ada`}
-        className={cn('flex shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-slate-300 bg-slate-50 text-slate-400', dim)}
-      >
-        <Camera className={size === 'sm' ? 'h-4 w-4' : 'h-6 w-6'} />
-        {size === 'lg' && <span className="text-[11px] font-semibold">Belum ada foto</span>}
+      <span title={`Foto ${ZREPORT_LABEL} belum ada`} className={cn(box, 'border-dashed border-slate-300 bg-slate-50 text-slate-400')}>
+        <Camera className="h-4 w-4" />
       </span>
     );
   }
-
   return (
-    <button
-      type="button"
-      onClick={(e) => { e.stopPropagation(); onOpen(); }}
-      title={`Lihat foto ${label}`}
-      className={cn('shrink-0 overflow-hidden rounded-md border border-slate-300 bg-slate-100 transition hover:border-emerald-500', dim)}
-    >
+    <span title={`Foto ${ZREPORT_LABEL}`} className={cn(box, 'border-slate-300 bg-slate-100')}>
       {failed ? (
-        <span className="flex h-full w-full items-center justify-center text-slate-400" title="Foto gagal dimuat">
-          <ImageOff className="h-1/3 w-1/3" />
-        </span>
+        <ImageOff className="h-4 w-4 text-slate-400" />
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt={label} loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
+        <img src={url} alt={ZREPORT_LABEL} loading="lazy" onError={() => setFailed(true)} className="h-full w-full object-cover" />
       )}
-    </button>
+    </span>
   );
-}
-
-/** Next to an Indodana amount: the dashboard photo, when the store attached one (it's optional). */
-function IndodanaPhotoMark({ line, onOpen }: { line: Line; onOpen: () => void }) {
-  if (line.row.indodanaPhoto) {
-    return (
-      <button
-        type="button"
-        onClick={(e) => { e.stopPropagation(); onOpen(); }}
-        title={`Lihat ${INDODANA_PHOTO_LABEL.toLowerCase()}`}
-        className="inline-flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50"
-      >
-        <Camera className="h-3.5 w-3.5" />
-      </button>
-    );
-  }
-  return null;
 }
 
 /** "Tandai Posted" with an inline confirm — the flip can't be undone from here. */
@@ -224,109 +159,85 @@ function FixButton({
   );
 }
 
-// Same words as the Issues pages (lib/issues.ts).
-const ISSUE_LABEL: Record<string, string> = ISSUE_STATUS_LABELS;
-
-function IssueChip({ issue }: { issue: NonNullable<StoreClosingRow['holdIssue']> }) {
-  const done = issue.status === 'completed' || issue.status === 'solved';
-  return (
-    <span
-      title={`Issue Ops #${issue.id}`}
-      className={cn(
-        'inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
-        done ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200',
-      )}
-    >
-      Issue #{issue.id} · {ISSUE_LABEL[issue.status] ?? issue.status}
-    </span>
-  );
-}
-
 // ─── On-hold panel ───────────────────────────────────────────────────────────
 
+/**
+ * Every statement still on hold, whatever its date — folded to one line by
+ * default so the day's sheet stays the focus; a row opens the same detail modal.
+ */
 function HoldsPanel({
   holds,
   today,
-  busyId,
-  confirmId,
-  onAsk,
-  onCancel,
-  onConfirm,
-  onOpenPhoto,
+  fixFor,
+  onOpen,
 }: {
   holds: StoreClosingRow[];
   today: string;
-  busyId: number | null;
-  confirmId: number | null;
-  onAsk: (id: number) => void;
-  onCancel: () => void;
-  onConfirm: (row: StoreClosingRow) => void;
-  onOpenPhoto: (row: StoreClosingRow, kind: PhotoKind) => void;
+  fixFor: (row: StoreClosingRow) => React.ReactNode;
+  onOpen: (index: number) => void;
 }) {
+  const [open, setOpen] = useState(false);
   if (holds.length === 0) return null;
 
   return (
     <section className="overflow-hidden rounded-md border border-amber-300 bg-white">
-      <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 bg-amber-50 px-3 py-2 text-left hover:bg-amber-100/60"
+      >
+        {open ? <ChevronDown className="h-4 w-4 text-amber-700" /> : <ChevronRight className="h-4 w-4 text-amber-700" />}
         <PauseCircle className="h-4 w-4 text-amber-600" />
-        <h2 className="text-sm font-semibold text-amber-900">Statement On Hold</h2>
+        <span className="text-sm font-semibold text-amber-900">Statement On Hold</span>
         <span className="rounded bg-amber-200/70 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-amber-900">{holds.length}</span>
         <span className="ml-auto text-[11px] text-amber-800">Semua tanggal — tetap di sini sampai diperbaiki</span>
-      </div>
+      </button>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[900px] border-collapse text-[13px]">
-          <thead>
-            <tr className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Tanggal</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Toko</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Foto</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Alasan hold</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Ditahan</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Issue Ops</th>
-              <th className="border-b border-slate-200 px-3 py-2 text-left">Aksi</th>
-            </tr>
-          </thead>
-          <tbody>
-            {holds.map((row) => (
-              <tr key={row.taskId} className="align-top hover:bg-amber-50/30">
-                <td className="border-b border-slate-100 px-3 py-2 whitespace-nowrap">
-                  <p className="font-medium text-slate-800">{fmtDateShort(row.date)}</p>
-                  {row.date < today && <p className="text-[11px] text-amber-700">{daysAgo(row.date, today)} hari lalu</p>}
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2">
-                  <p className="font-medium text-slate-900">{row.storeName}</p>
-                  <p className="font-mono text-[11px] text-slate-500">{row.storeNo}</p>
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2">
-                  <ClosingPhoto url={row.zReportPhoto} label={ZREPORT_LABEL} size="sm" onOpen={() => onOpenPhoto(row, 'zreport')} />
-                </td>
-                <td className="max-w-sm border-b border-slate-100 px-3 py-2 text-slate-700">
-                  {row.holdCategory && <p className="mb-0.5 text-[11px] font-semibold text-slate-900">{row.holdCategory}</p>}
-                  {row.holdReason ?? <span className="italic text-slate-400">Tanpa alasan</span>}
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600 whitespace-nowrap">
-                  <p className="font-medium text-slate-800">{row.submittedBy ?? '–'}</p>
-                  <p>{fmtDateTime(row.heldAt)}</p>
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2">
-                  {row.holdIssue ? <IssueChip issue={row.holdIssue} /> : <span className="text-slate-300">–</span>}
-                </td>
-                <td className="border-b border-slate-100 px-3 py-2">
-                  <FixButton
-                    row={row}
-                    busy={busyId === row.taskId}
-                    confirming={confirmId === row.taskId}
-                    onAsk={() => row.taskId != null && onAsk(row.taskId)}
-                    onCancel={onCancel}
-                    onConfirm={() => onConfirm(row)}
-                  />
-                </td>
+      {open && (
+        <div className="overflow-x-auto border-t border-amber-200">
+          <table className="w-full min-w-[900px] border-collapse text-[13px]">
+            <thead>
+              <tr className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Tanggal</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Toko</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Foto</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Alasan hold</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Ditahan</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Issue Ops</th>
+                <th className="border-b border-slate-200 px-3 py-2 text-left">Aksi</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {holds.map((row, i) => (
+                <tr key={row.taskId} onClick={() => onOpen(i)} className="cursor-pointer align-top hover:bg-amber-50/40">
+                  <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2">
+                    <p className="font-medium text-slate-800">{fmtDateShort(row.date)}</p>
+                    {row.date < today && <p className="text-[11px] text-amber-700">{daysAgo(row.date, today)} hari lalu</p>}
+                  </td>
+                  <td className="border-b border-slate-100 px-3 py-2">
+                    <p className="font-medium text-slate-900">{row.storeName}</p>
+                    <p className="font-mono text-[11px] text-slate-500">{row.storeNo}</p>
+                  </td>
+                  <td className="border-b border-slate-100 px-3 py-2"><ClosingThumb url={row.zReportPhoto} /></td>
+                  <td className="max-w-sm border-b border-slate-100 px-3 py-2 text-slate-700">
+                    {row.holdCategory && <p className="mb-0.5 text-[11px] font-semibold text-slate-900">{row.holdCategory}</p>}
+                    {row.holdReason ?? <span className="italic text-slate-400">Tanpa alasan</span>}
+                  </td>
+                  <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
+                    <p className="font-medium text-slate-800">{row.submittedBy ?? '–'}</p>
+                    <p>{fmtDateTime(row.heldAt)}</p>
+                  </td>
+                  <td className="border-b border-slate-100 px-3 py-2">
+                    {row.holdIssue ? <IssueChip issue={row.holdIssue} /> : <span className="text-slate-300">–</span>}
+                  </td>
+                  <td className="border-b border-slate-100 px-3 py-2" onClick={(e) => e.stopPropagation()}>{fixFor(row)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }
@@ -335,238 +246,18 @@ function daysAgo(from: string, to: string): number {
   return Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000);
 }
 
-// ─── Detail panel ────────────────────────────────────────────────────────────
-
-function CheckLine({ done, label }: { done: boolean; label: string }) {
-  return (
-    <li className="flex items-center gap-2 py-1 text-xs">
-      <CheckCircle2 className={cn('h-3.5 w-3.5', done ? 'text-emerald-500' : 'text-slate-300')} />
-      <span className={done ? 'text-slate-800' : 'text-slate-400'}>{label}</span>
-    </li>
-  );
-}
-
-/** Bank × QRIS / Debit / Credit, then the sum per method, OP/ME/VOUCHER and the grand total. */
-function EdcMatrix({ summary }: { summary: EdcSummary }) {
-  const th = 'border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-500';
-  const td = 'whitespace-nowrap border-b border-slate-100 px-2.5 py-1.5 text-right tabular-nums';
-
-  return (
-    <div className="overflow-x-auto rounded-md border border-slate-200">
-      <table className="w-full min-w-[420px] border-collapse text-xs">
-        <thead>
-          <tr>
-            <th className={cn(th, 'text-left')}>Bank (Rp)</th>
-            {EDC_METHODS.map((m) => <th key={m} className={th}>{EDC_METHOD_LABELS[m]}</th>)}
-            <th className={th}>Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {summary.banks.map((b) => (
-            <tr key={b.code}>
-              <td className={cn(td, 'text-left font-semibold text-slate-800')}>{b.label}</td>
-              {isSingleAmountBank(b) ? (
-                <td colSpan={EDC_METHODS.length} className={cn(td, b.filled ? 'text-slate-300' : 'font-semibold text-amber-600')}>
-                  {b.filled ? 'satu nominal' : 'Belum diisi'}
-                </td>
-              ) : b.filled ? (
-                EDC_METHODS.map((m) => (
-                  <td key={m} className={cn(td, b.cells[m] === undefined ? 'text-slate-300' : 'text-slate-700')}>
-                    {b.cells[m] === undefined ? '–' : num(b.cells[m])}
-                  </td>
-                ))
-              ) : (
-                <td colSpan={EDC_METHODS.length} className={cn(td, 'font-semibold text-amber-600')}>Belum diisi</td>
-              )}
-              <td className={cn(td, 'font-bold', b.filled ? 'text-slate-900' : 'text-slate-300')}>
-                {b.filled ? num(b.total) : '–'}
-              </td>
-            </tr>
-          ))}
-          <tr className="bg-slate-50">
-            <td className={cn(td, 'text-left font-semibold text-slate-700')}>Total EDC</td>
-            {EDC_METHODS.map((m) => (
-              <td key={m} className={cn(td, 'font-semibold text-slate-700')}>{num(summary.byMethod[m])}</td>
-            ))}
-            <td className={cn(td, 'font-bold text-slate-900')}>{num(summary.banksTotal)}</td>
-          </tr>
-          <tr>
-            <td colSpan={EDC_METHODS.length + 1} className={cn(td, 'text-left font-semibold text-slate-800')}>
-              {OP_ME_VOUCHER_LABEL}
-            </td>
-            <td className={cn(td, 'font-bold', summary.opMeVoucher === null ? 'text-amber-600' : 'text-slate-900')}>
-              {summary.opMeVoucher === null ? 'Belum diisi' : num(summary.opMeVoucher)}
-            </td>
-          </tr>
-          <tr className="bg-emerald-50">
-            <td colSpan={EDC_METHODS.length + 1} className={cn(td, 'border-b-0 text-left font-bold text-emerald-800')}>Total</td>
-            <td className={cn(td, 'border-b-0 font-bold text-emerald-800')}>{num(summary.total)}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function DetailPanel({
-  line,
-  onOpenPhoto,
-  fix,
-}: {
-  line: Line;
-  onOpenPhoto: (kind: PhotoKind) => void;
-  fix: React.ReactNode;
-}) {
-  const { row, state, edc } = line;
-  // Closings made before the money format only have the old EDC summary tick.
-  const edcComplete = edc.hasData || row.edcSummaryDone;
-
-  return (
-    <div className="grid gap-px bg-slate-300 lg:grid-cols-2">
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Rekap EDC</h3>
-        {edc.hasData ? (
-          <>
-            <EdcMatrix summary={edc} />
-            {row.salesCash != null && (
-              <p className="mt-1.5 text-[11px] text-slate-600">
-                Sales Cash: <span className="font-semibold tabular-nums text-slate-800">{num(row.salesCash)}</span>
-                <span className="text-slate-400"> · disetor di Setoran besok pagi</span>
-              </p>
-            )}
-            {row.edcBy && (
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                Diisi {row.edcBy}{row.edcAt ? ` · ${fmtDateTime(row.edcAt)}` : ''}
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-xs text-slate-500">
-            {row.edcSummaryDone
-              ? 'Closing ini dibuat sebelum rekap EDC per bank — hanya checklist “EDC summary selesai” yang tercatat.'
-              : 'Toko belum mengisi rekap EDC.'}
-          </p>
-        )}
-        {row.edcNotes && (
-          <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <span className="font-semibold text-slate-800">Catatan EDC: </span>
-            {row.edcNotes}
-          </div>
-        )}
-      </section>
-
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Foto bukti</h3>
-        <div className="flex flex-wrap gap-5">
-          <figure>
-            <ClosingPhoto url={row.zReportPhoto} label={ZREPORT_LABEL} size="lg" onOpen={() => onOpenPhoto('zreport')} />
-            <figcaption className="mt-1.5 text-[11px] font-medium text-slate-600">{ZREPORT_LABEL}</figcaption>
-            {row.photoAt && <p className="text-[11px] text-slate-400">Diunggah {fmtDateTime(row.photoAt)}</p>}
-          </figure>
-          <figure>
-            <ClosingPhoto url={row.indodanaPhoto} label={INDODANA_PHOTO_LABEL} size="lg" onOpen={() => onOpenPhoto('indodana')} />
-            <figcaption className="mt-1.5 text-[11px] font-medium text-slate-600">Dashboard Indodana</figcaption>
-            {!row.indodanaPhoto && <p className="text-[11px] text-slate-400">Opsional — tidak dilampirkan</p>}
-          </figure>
-        </div>
-      </section>
-
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Checklist toko</h3>
-        <ul className="divide-y divide-slate-100">
-          <CheckLine done={row.eodZReportDone} label="EOD Z-Report" />
-          <CheckLine done={edcComplete} label={edc.hasData ? 'Rekap EDC (semua bank + OP/ME/VOUCHER)' : 'EDC summary (format lama)'} />
-          <CheckLine done={row.edcSettlementDone} label="EDC settlement" />
-        </ul>
-        <p className="mt-3 text-xs text-slate-600">
-          Jadwal tutup: {row.scheduledStaff.length > 0 ? row.scheduledStaff.map((s) => s.name).join(', ') : '–'}
-        </p>
-        {row.notes && (
-          <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <span className="font-semibold text-slate-800">Catatan: </span>
-            {row.notes}
-          </div>
-        )}
-      </section>
-
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Open Statement</h3>
-        <div className="flex flex-wrap items-center gap-2">
-          <StatementBadge state={state} />
-          {row.holdIssue && <IssueChip issue={row.holdIssue} />}
-        </div>
-
-        <dl className="mt-3 divide-y divide-slate-100 text-xs">
-          {row.submittedBy && (
-            <div className="flex justify-between gap-3 py-1">
-              <dt className="text-slate-500">Disubmit</dt>
-              <dd className="text-right text-slate-800">
-                <span className="font-medium">{row.submittedBy}</span>
-                {row.completedAt && <span className="text-slate-500"> · {fmtDateTime(row.completedAt)}</span>}
-              </dd>
-            </div>
-          )}
-          {(row.isOnHold || row.holdResolvedAt || row.reopened) && (
-            <div className="flex justify-between gap-3 py-1">
-              <dt className="text-slate-500">Ditahan</dt>
-              <dd className="text-right text-slate-800">{fmtDateTime(row.heldAt) ?? '–'}</dd>
-            </div>
-          )}
-          {row.holdResolvedAt && (
-            <div className="flex justify-between gap-3 py-1">
-              <dt className="text-slate-500">{row.fixedBy ? 'Diperbaiki Finance' : 'Hold selesai'}</dt>
-              <dd className="text-right text-slate-800">
-                {row.fixedBy && <span className="font-medium">{row.fixedBy} · </span>}
-                {fmtDateTime(row.fixedAt ?? row.holdResolvedAt)}
-              </dd>
-            </div>
-          )}
-        </dl>
-
-        {(row.isOnHold || row.holdReason) && (
-          <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            {row.holdCategory && (
-              <p className="mb-1"><span className="font-semibold">Kategori: </span>{row.holdCategory}</p>
-            )}
-            <span className="font-semibold">Alasan hold: </span>
-            {row.holdReason ?? 'Tanpa alasan.'}
-          </div>
-        )}
-
-        {state === 'reopened' && (
-          <p className="mt-3 text-[11px] text-sky-700">Ops sudah menyelesaikan issue — toko tinggal memposting statement lagi.</p>
-        )}
-
-        {row.canFix && <div className="mt-3">{fix}</div>}
-      </section>
-    </div>
-  );
-}
-
 // ─── Sheet row ───────────────────────────────────────────────────────────────
 
 function StoreLine({
   line,
   index,
-  expanded,
-  busy,
-  confirming,
-  onToggle,
-  onAsk,
-  onCancel,
-  onConfirm,
-  onOpenPhoto,
+  fix,
+  onOpen,
 }: {
   line: Line;
   index: number;
-  expanded: boolean;
-  busy: boolean;
-  confirming: boolean;
-  onToggle: () => void;
-  onAsk: () => void;
-  onCancel: () => void;
-  onConfirm: () => void;
-  onOpenPhoto: (kind: PhotoKind) => void;
+  fix: React.ReactNode;
+  onOpen: () => void;
 }) {
   const { row, state, edc } = line;
   const tint =
@@ -575,88 +266,65 @@ function StoreLine({
     : state === 'reopened' ? 'bg-sky-50/50 hover:bg-sky-50'
     : 'bg-white hover:bg-emerald-50/40';
 
-  const fix = (
-    <FixButton row={row} busy={busy} confirming={confirming} onAsk={onAsk} onCancel={onCancel} onConfirm={onConfirm} />
-  );
-
   const amountCell = 'whitespace-nowrap text-right tabular-nums';
 
   return (
-    <>
-      <tr onClick={onToggle} className={cn('cursor-pointer text-[13px]', tint)}>
-        <td className={cn(ROW_HEAD, 'w-11')}>{index}</td>
-        <td className={cn(TD, 'w-20 whitespace-nowrap font-mono text-xs font-semibold text-slate-600')}>{row.storeNo}</td>
-        <td className={cn(TD, 'min-w-56')}>
-          <p className="font-medium text-slate-900">{row.storeName}</p>
-          <p className="text-[11px] text-slate-500">
-            {row.areaName}
-            {row.scheduledStaff.length > 0 && ` · ${row.scheduledStaff.map((s) => s.name).join(', ')}`}
-          </p>
-        </td>
-        <td className={cn(TD, 'w-24')}>
-          <ClosingPhoto url={row.zReportPhoto} label={ZREPORT_LABEL} size="sm" onOpen={() => onOpenPhoto('zreport')} />
-        </td>
-        <td className={cn(TD, 'w-44')}>
-          <StatementBadge state={state} />
-        </td>
+    <tr onClick={onOpen} className={cn('cursor-pointer text-[13px]', tint)}>
+      <td className={cn(ROW_HEAD, 'w-11')}>{index}</td>
+      <td className={cn(TD, 'w-20 whitespace-nowrap font-mono text-xs font-semibold text-slate-600')}>{row.storeNo}</td>
+      <td className={cn(TD, 'min-w-56')}>
+        <p className="font-medium text-slate-900">{row.storeName}</p>
+        <p className="text-[11px] text-slate-500">
+          {row.areaName}
+          {row.scheduledStaff.length > 0 && ` · ${row.scheduledStaff.map((s) => s.name).join(', ')}`}
+        </p>
+      </td>
+      <td className={cn(TD, 'w-24')}><ClosingThumb url={row.zReportPhoto} /></td>
+      <td className={cn(TD, 'w-44')}><StatementBadge state={state} /></td>
 
-        {edc.banks.map((b) => (
-          <td key={b.code} className={cn(TD, amountCell, 'w-28')}>
-            {b.dashboardPhoto ? (
-              <span className="inline-flex items-center justify-end gap-1">
-                <IndodanaPhotoMark line={line} onOpen={() => onOpenPhoto('indodana')} />
-                <BankAmount filled={b.filled} total={b.total} />
-              </span>
-            ) : (
-              <BankAmount filled={b.filled} total={b.total} />
+      {edc.banks.map((b) => (
+        <td key={b.code} className={cn(TD, amountCell, 'w-28')}>
+          <span className="inline-flex items-center justify-end gap-1">
+            {b.dashboardPhoto && row.indodanaPhoto && (
+              <Camera className="h-3.5 w-3.5 text-emerald-600" aria-label={INDODANA_PHOTO_LABEL} />
             )}
-          </td>
-        ))}
-        <td className={cn(TD, amountCell, 'w-32')}>
-          {edc.opMeVoucher === null ? <span className="text-slate-300">–</span> : (
-            <span className={edc.opMeVoucher === 0 ? 'text-slate-400' : 'text-slate-800'}>{num(edc.opMeVoucher)}</span>
-          )}
+            <BankAmount filled={b.filled} total={b.total} />
+          </span>
         </td>
-        <td className={cn(TD, amountCell, 'w-32 font-bold')}>
-          {edc.hasData ? <span className="text-slate-900">{num(edc.total)}</span> : <span className="font-normal text-slate-300">–</span>}
-        </td>
+      ))}
+      <td className={cn(TD, amountCell, 'w-32')}>
+        {edc.opMeVoucher === null ? <span className="text-slate-300">–</span> : (
+          <span className={edc.opMeVoucher === 0 ? 'text-slate-400' : 'text-slate-800'}>{num(edc.opMeVoucher)}</span>
+        )}
+      </td>
+      <td className={cn(TD, amountCell, 'w-32 font-bold')}>
+        {edc.hasData ? <span className="text-slate-900">{num(edc.total)}</span> : <span className="font-normal text-slate-300">–</span>}
+        {row.lastCorrection && <span className="mt-0.5 flex justify-end"><CorrectedChip row={row} /></span>}
+      </td>
 
-        <td className={cn(TD, 'min-w-56 max-w-xs')}>
-          {row.isOnHold || (row.holdReason && row.holdResolvedAt) ? (
-            <span className="line-clamp-2 text-xs text-slate-700" title={row.holdReason ?? undefined}>
-              {row.holdReason ?? 'Tanpa alasan'}
-            </span>
-          ) : (
-            <span className="text-slate-300">–</span>
-          )}
-        </td>
-        <td className={cn(TD, 'w-52')} onClick={(e) => e.stopPropagation()}>
-          {row.canFix ? fix : <span className="text-xs text-slate-500">{row.submittedBy ? `${row.submittedBy}${row.completedAt ? ` · ${fmtDateTime(row.completedAt)}` : ''}` : '–'}</span>}
-        </td>
-        <td className={cn(TD, 'w-9 text-center text-slate-400')}>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Tutup detail' : 'Buka detail'}
-            onClick={(e) => { e.stopPropagation(); onToggle(); }}
-            className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-slate-100 hover:text-slate-700"
-          >
-            {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-          </button>
-        </td>
-      </tr>
-
-      {expanded && (
-        <tr>
-          <td colSpan={COLS} className="border-b border-slate-300 bg-slate-100 p-0">
-            {/* The sheet may scroll sideways — pin the panel to the visible width. */}
-            <div className="sticky left-0 w-[100cqw]">
-              <DetailPanel line={line} onOpenPhoto={onOpenPhoto} fix={fix} />
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
+      <td className={cn(TD, 'min-w-56 max-w-xs')}>
+        {row.isOnHold || (row.holdReason && row.holdResolvedAt) ? (
+          <span className="line-clamp-2 text-xs text-slate-700" title={row.holdReason ?? undefined}>
+            {row.holdReason ?? 'Tanpa alasan'}
+          </span>
+        ) : (
+          <span className="text-slate-300">–</span>
+        )}
+      </td>
+      <td className={cn(TD, 'w-52')} onClick={(e) => { if (row.canFix) e.stopPropagation(); }}>
+        {row.canFix ? fix : <span className="text-xs text-slate-500">{row.submittedBy ? `${row.submittedBy}${row.completedAt ? ` · ${fmtDateTime(row.completedAt)}` : ''}` : '–'}</span>}
+      </td>
+      <td className={cn(TD, 'w-20 text-center')}>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onOpen(); }}
+          aria-label={`Buka detail ${row.storeName}`}
+          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+        >
+          Detail
+        </button>
+      </td>
+    </tr>
   );
 }
 
@@ -667,6 +335,20 @@ function BankAmount({ filled, total }: { filled: boolean; total: number }) {
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
+
+/** Where "Koreksi EDC" goes — only a submitted closing (posted or held) can be corrected. */
+function correctionHrefFor(row: StoreClosingRow): string | null {
+  const submitted = row.status === 'completed' || row.isOnHold;
+  return row.taskId != null && submitted ? `/finance/store-closing-correction?taskId=${row.taskId}` : null;
+}
+
+const keyOf = (row: StoreClosingRow) => `${row.storeId}:${row.taskId ?? 'none'}`;
+
+const toLine = (row: StoreClosingRow, pastDay: boolean): Line => ({
+  row,
+  state: deriveStatement(row, pastDay),
+  edc: summariseEdc(row.edcEntries, row.opMeVoucher),
+});
 
 export default function FinanceStoreClosingPage() {
   const [date, setDate] = useState(todayJakarta);
@@ -679,11 +361,11 @@ export default function FinanceStoreClosingPage() {
   const [code, setCode] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState<StatementState | ''>('');
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [lightbox, setLightbox] = useState<{ title: string; photos: LightboxPhoto[]; index: number } | null>(null);
+  /** The open detail: the list it was opened from + the row's key (survives a reload). */
+  const [opened, setOpened] = useState<{ list: 'day' | 'holds'; key: string } | null>(null);
 
   const today = todayJakarta();
   const isPast = date < today;
@@ -712,22 +394,12 @@ export default function FinanceStoreClosingPage() {
 
   function changeDate(next: string) {
     setDate(next);
-    setExpanded(new Set());
     setConfirmId(null);
+    setOpened(null);
   }
 
-  const lines: Line[] = useMemo(
-    () =>
-      rows.map((row) => {
-        const edc = summariseEdc(row.edcEntries, row.opMeVoucher);
-        return {
-          row,
-          state: deriveStatement(row, isPast),
-          edc,
-        };
-      }),
-    [rows, isPast],
-  );
+  const lines: Line[] = useMemo(() => rows.map((row) => toLine(row, isPast)), [rows, isPast]);
+  const holdLines: Line[] = useMemo(() => holds.map((row) => toLine(row, row.date < today)), [holds, today]);
 
   // Chips + counts come from every store, so they don't shrink as you search.
   const allGroups = useMemo(() => groupRowsByCode(rows), [rows]);
@@ -759,20 +431,7 @@ export default function FinanceStoreClosingPage() {
     [visible],
   );
 
-  const submitted = rows.filter((r) => r.status === 'completed').length;
-  const posted = lines.filter((l) => l.state === 'posted' || l.state === 'posted_after_hold').length;
-  const notSubmitted = lines.filter((l) => l.state === 'not_submitted').length;
-  const noPhoto = lines.filter((l) => l.row.status === 'completed' && !l.row.zReportPhoto).length;
-  const dayEdcTotal = lines.reduce((sum, l) => sum + l.edc.total, 0);
-  const dayEdcStores = lines.filter((l) => l.edc.hasData).length;
   const filtered = Boolean(code || search || stateFilter);
-
-  const toggleExpanded = (id: number) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
 
   async function fix(row: StoreClosingRow) {
     if (row.taskId == null) return;
@@ -791,27 +450,38 @@ export default function FinanceStoreClosingPage() {
     }
   }
 
-  /** Opens the viewer on the clicked photo; the store's other photo is one arrow away. */
-  const openPhoto = (row: StoreClosingRow, kind: PhotoKind) => {
-    const photos: LightboxPhoto[] = [];
-    let index = 0;
-    if (row.zReportPhoto) photos.push({ url: row.zReportPhoto, label: ZREPORT_LABEL });
-    if (row.indodanaPhoto) {
-      if (kind === 'indodana') index = photos.length;
-      photos.push({ url: row.indodanaPhoto, label: INDODANA_PHOTO_LABEL });
-    }
-    if (photos.length > 0) setLightbox({ title: `${row.storeNo} · ${row.storeName}`, photos, index });
-  };
+  const fixFor = (row: StoreClosingRow) => (
+    <FixButton
+      row={row}
+      busy={busyId != null && busyId === row.taskId}
+      confirming={confirmId != null && confirmId === row.taskId}
+      onAsk={() => row.taskId != null && setConfirmId(row.taskId)}
+      onCancel={() => setConfirmId(null)}
+      onConfirm={() => void fix(row)}
+    />
+  );
+
+  const openList = opened?.list === 'holds' ? holdLines : visible;
+  const openIndex = opened ? openList.findIndex((l) => keyOf(l.row) === opened.key) : -1;
+  const openLine = openIndex >= 0 ? openList[openIndex] : null;
 
   return (
     <div className="min-h-full bg-slate-50">
-      {lightbox && (
-        <PhotoLightbox
-          title={lightbox.title}
-          photos={lightbox.photos}
-          index={lightbox.index}
-          onIndex={(i) => setLightbox((l) => (l ? { ...l, index: i } : l))}
-          onClose={() => setLightbox(null)}
+      {openLine && opened && (
+        <StoreClosingDetailModal
+          line={openLine}
+          position={openIndex + 1}
+          total={openList.length}
+          onNavigate={(d) => {
+            const next = openList[openIndex + d];
+            if (next) {
+              setConfirmId(null);
+              setOpened({ list: opened.list, key: keyOf(next.row) });
+            }
+          }}
+          onClose={() => { setOpened(null); setConfirmId(null); }}
+          fix={fixFor(openLine.row)}
+          correctionHref={correctionHrefFor(openLine.row)}
         />
       )}
 
@@ -822,6 +492,13 @@ export default function FinanceStoreClosingPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <DayNavigator date={date} onChange={changeDate} />
+            <Link
+              href="/finance/store-closing-correction"
+              className="flex h-9 items-center gap-2 rounded-md border border-violet-300 bg-white px-3 text-xs font-semibold text-violet-700 hover:bg-violet-50"
+            >
+              <Eraser className="h-3.5 w-3.5" />
+              Koreksi EDC
+            </Link>
             <button
               type="button"
               onClick={() => setReloadKey((k) => k + 1)}
@@ -836,20 +513,6 @@ export default function FinanceStoreClosingPage() {
       />
 
       <div className="space-y-4 px-6 py-5 lg:px-8">
-        {/* Key numbers */}
-        {!loading && !error && (
-          <KpiStrip
-            items={[
-              { label: 'Toko tutup', value: String(rows.length), sub: `${submitted} sudah submit` },
-              { label: 'Statement Posted', value: String(posted), sub: 'pada hari ini yang dipilih' },
-              { label: 'Statement On Hold', value: String(holds.length), sub: 'semua tanggal, belum diperbaiki', warn: holds.length > 0 },
-              { label: 'Belum submit', value: String(notSubmitted), sub: isPast ? 'hari sudah lewat' : 'akan ditandai setelah hari berganti', warn: notSubmitted > 0 },
-              { label: 'Foto belum ada', value: String(noPhoto), sub: 'sudah submit tanpa foto Z-Report & EDC', warn: noPhoto > 0 },
-              { label: 'Total EDC', value: rp(dayEdcTotal), sub: `${dayEdcStores} toko sudah isi rekap · termasuk ${OP_ME_VOUCHER_LABEL}` },
-            ]}
-          />
-        )}
-
         {error && (
           <div className="flex items-center gap-3 rounded-md border border-rose-200 bg-rose-50 px-4 py-3">
             <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
@@ -857,17 +520,13 @@ export default function FinanceStoreClosingPage() {
           </div>
         )}
 
-        {/* Holds — every date */}
+        {/* Holds — every date, folded */}
         {!loading && !error && (
           <HoldsPanel
             holds={holds}
             today={today}
-            busyId={busyId}
-            confirmId={confirmId}
-            onAsk={setConfirmId}
-            onCancel={() => setConfirmId(null)}
-            onConfirm={(row) => void fix(row)}
-            onOpenPhoto={openPhoto}
+            fixFor={fixFor}
+            onOpen={(i) => setOpened({ list: 'holds', key: keyOf(holds[i]) })}
           />
         )}
 
@@ -926,7 +585,7 @@ export default function FinanceStoreClosingPage() {
           </div>
         ) : (
           <>
-            <div className="@container max-h-[68vh] overflow-auto [scrollbar-gutter:stable] rounded-md border border-slate-300 bg-white">
+            <div className="max-h-[72vh] overflow-auto rounded-md border border-slate-300 bg-white [scrollbar-gutter:stable]">
               <table className="w-full min-w-[1700px] border-separate border-spacing-0 text-left">
                 <thead>
                   <tr>
@@ -942,23 +601,17 @@ export default function FinanceStoreClosingPage() {
                     <th className={cn(TH, 'text-right')}>Total</th>
                     <th className={cn(TH, 'text-left')}>Alasan Hold</th>
                     <th className={cn(TH, 'text-left')}>Aksi / Disubmit</th>
-                    <th className={cn(TH, 'w-9')} />
+                    <th className={cn(TH, 'text-center')}>Detail</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visible.map((l, i) => (
                     <StoreLine
-                      key={l.row.storeId}
+                      key={keyOf(l.row)}
                       line={l}
                       index={i + 1}
-                      expanded={expanded.has(l.row.storeId)}
-                      busy={busyId != null && busyId === l.row.taskId}
-                      confirming={confirmId != null && confirmId === l.row.taskId}
-                      onToggle={() => toggleExpanded(l.row.storeId)}
-                      onAsk={() => l.row.taskId != null && setConfirmId(l.row.taskId)}
-                      onCancel={() => setConfirmId(null)}
-                      onConfirm={() => void fix(l.row)}
-                      onOpenPhoto={(kind) => openPhoto(l.row, kind)}
+                      fix={fixFor(l.row)}
+                      onOpen={() => setOpened({ list: 'day', key: keyOf(l.row) })}
                     />
                   ))}
                 </tbody>
@@ -984,7 +637,7 @@ export default function FinanceStoreClosingPage() {
                     <td className="sticky bottom-0 z-10 whitespace-nowrap border-r border-t border-slate-300 bg-emerald-100 px-2.5 py-2 text-right text-xs font-bold tabular-nums text-emerald-900">
                       {num(totals.total)}
                     </td>
-                    <td colSpan={3} className="sticky bottom-0 z-10 border-t border-slate-300 bg-slate-100" />
+                    <td colSpan={COLS - 7 - EDC_BANKS.length} className="sticky bottom-0 z-10 border-t border-slate-300 bg-slate-100" />
                   </tr>
                 </tfoot>
               </table>
@@ -992,21 +645,17 @@ export default function FinanceStoreClosingPage() {
 
             <div className="space-y-1 text-[11px] text-slate-500">
               <p>
-                Menampilkan toko yang punya jadwal shift penutup pada {fmtDateLong(date)}.{' '}
+                Menampilkan toko yang punya jadwal shift penutup pada {fmtDateLong(date)}. Klik baris untuk detail
+                (foto bisa di-zoom, ← / → pindah toko).{' '}
                 <span className="font-semibold text-emerald-700">Posted</span> = Open Statement sudah diposting;{' '}
                 <span className="font-semibold text-amber-700">On Hold</span> = ditahan toko dan menunggu perbaikan
                 (Ops menerima issue-nya); <span className="font-semibold text-sky-700">Menunggu posting</span> = Ops sudah
                 menyelesaikan issue, toko tinggal memposting.
               </p>
               <p>
-                Kolom bank = total QRIS + Debit + Credit dari rekap EDC toko (Rp); buka barisnya untuk melihat per metode.
-                Tanda <Camera className="inline h-3 w-3 text-emerald-600" /> di Indodana = foto dashboard dilampirkan (opsional).
-                Kolom yang tidak diisi toko tampil – . Closing yang dibuat sebelum rekap per bank hanya punya checklist, jadi kolom nominalnya kosong (–).
-              </p>
-              <p>
-                Setelah masalahnya beres, tekan <span className="font-semibold">Tandai Posted</span> — statement menjadi
-                Posted, closing dianggap selesai, dan issue On Hold-nya ditutup. Statement On Hold dari tanggal
-                sebelumnya tetap muncul di panel atas sampai diperbaiki.
+                Kolom bank = total QRIS + Debit + Credit dari rekap EDC toko (Rp). Tanda{' '}
+                <Camera className="inline h-3 w-3 text-emerald-600" /> di Indodana = foto dashboard dilampirkan.{' '}
+                <span className="font-semibold text-violet-700">Dikoreksi</span> = angkanya sudah diubah Finance / IT lewat Koreksi EDC.
               </p>
             </div>
           </>

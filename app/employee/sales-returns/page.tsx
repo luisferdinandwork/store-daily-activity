@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, ChevronRight, ImageOff, Images, ReceiptText, Send, X } from 'lucide-react';
+import { CalendarDays, Camera, ChevronRight, ImageOff, Images, ReceiptText, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
@@ -12,9 +12,10 @@ import {
 import DocumentScanner from '@/components/shared/DocumentScanner';
 import { ImageLightbox, type LightboxImage } from '@/components/shared/ImageLightbox';
 import {
-  RECEIPT_NUMBER_MAX, fmtSalesReturnWhen, salesReturnPhotos, validateReceiptNumber,
-  validateSalesReturnReceipts, type EmployeeSalesReturn,
+  RECEIPT_NUMBER_MAX, TRANSACTION_DATE_MAX_DAYS_BACK, fmtSalesReturnWhen, fmtTransactionDate, salesReturnPhotos,
+  validateReceiptNumber, validateSalesReturnReceipts, validateTransactionDate, type EmployeeSalesReturn,
 } from '@/lib/sales-returns';
+import { shiftDate, todayJakarta } from '@/lib/finance/dates';
 
 type ReceiptKind = 'old' | 'new';
 interface CapturedPhoto { file: File; url: string }
@@ -46,8 +47,9 @@ function ReturnRow({ item, onOpen }: { item: EmployeeSalesReturn; onOpen: () => 
         </span>
         <span className="block truncate font-mono text-sm font-bold text-foreground">{item.newReceiptNumber ?? item.receiptNumber}</span>
         {item.oldReceiptNumber && <span className="block truncate text-xs text-muted-foreground">Lama: {item.oldReceiptNumber}</span>}
+        {item.transactionDate && <span className="block truncate text-xs font-medium text-foreground">Transaksi {fmtTransactionDate(item.transactionDate)}</span>}
         <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-          {item.mine ? 'Kamu' : item.uploadedByName} · {fmtSalesReturnWhen(item.createdAt)}
+          {item.mine ? 'Kamu' : item.uploadedByName} · dikirim {fmtSalesReturnWhen(item.createdAt)}
         </span>
       </span>
       {item.imageUrls.length > 1 && <Chip icon={Images}>{item.imageUrls.length}</Chip>}
@@ -59,6 +61,8 @@ function ReturnRow({ item, onOpen }: { item: EmployeeSalesReturn; onOpen: () => 
 export default function SalesReturnsPage() {
   const [receipts, setReceipts] = useState({ old: '', new: '' });
   const [touched, setTouched] = useState({ old: false, new: false });
+  const [transactionDate, setTransactionDate] = useState('');
+  const [dateTouched, setDateTouched] = useState(false);
   const [photos, setPhotos] = useState<Partial<Record<ReceiptKind, CapturedPhoto>>>({});
   const [cameraFor, setCameraFor] = useState<ReceiptKind | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -86,7 +90,10 @@ export default function SalesReturnsPage() {
 
   const check = validateSalesReturnReceipts(receipts.old, receipts.new);
   const duplicate = check.ok ? list.find((r) => r.newReceiptNumber === check.newReceiptNumber) : undefined;
-  const canSubmit = check.ok && Boolean(photos.old && photos.new) && !submitting;
+  const today = todayJakarta();
+  const dateCheck = validateTransactionDate(transactionDate, today);
+  const dateError = dateTouched && !dateCheck.ok ? dateCheck.error : null;
+  const canSubmit = check.ok && dateCheck.ok && Boolean(photos.old && photos.new) && !submitting;
 
   function onCapture(file: File) {
     if (!cameraFor) return;
@@ -105,11 +112,13 @@ export default function SalesReturnsPage() {
 
   async function submit() {
     setTouched({ old: true, new: true });
-    if (!check.ok || !photos.old || !photos.new || submitting) return;
+    setDateTouched(true);
+    if (!check.ok || !dateCheck.ok || !photos.old || !photos.new || submitting) return;
     setSubmitting(true);
     try {
       const form = new FormData();
       form.append('newReceiptNumber', check.newReceiptNumber);
+      form.append('transactionDate', dateCheck.value);
       if (check.oldReceiptNumber) form.append('oldReceiptNumber', check.oldReceiptNumber);
       form.append('oldReceiptPhoto', photos.old.file, photos.old.file.name);
       form.append('newReceiptPhoto', photos.new.file, photos.new.file.name);
@@ -121,6 +130,8 @@ export default function SalesReturnsPage() {
       setPhotos({});
       setReceipts({ old: '', new: '' });
       setTouched({ old: false, new: false });
+      setTransactionDate('');
+      setDateTouched(false);
       toast.success('Retur berhasil dikirim.');
       await loadList();
     } catch (e) { toast.error(e instanceof Error ? e.message : 'Gagal mengirim retur. Coba lagi.'); }
@@ -133,11 +144,24 @@ export default function SalesReturnsPage() {
         onIndexChange={(index) => setLightbox((l) => l ? { ...l, index } : l)} onClose={() => setLightbox(null)} />}
 
       <p className="text-xs leading-relaxed text-muted-foreground">
-        Isi nomor struk baru, lalu ambil masing-masing 1 foto struk lama dan baru. Nomor struk lama boleh dikosongkan.
-        Tanggal dan nama kamu tercatat otomatis saat dikirim.
+        Isi tanggal transaksi retur dan nomor struk baru, lalu ambil masing-masing 1 foto struk lama dan baru. Nomor struk
+        lama boleh dikosongkan. Nama kamu dan waktu kirim tercatat otomatis.
       </p>
 
       <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
+        <div className="space-y-1.5">
+          <FieldLabel><label htmlFor="transaction-date">Tanggal transaksi retur <span className="text-red-500">(wajib)</span></label></FieldLabel>
+          <div className="relative">
+            <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input id="transaction-date" type="date" value={transactionDate} required disabled={submitting}
+              min={shiftDate(today, -TRANSACTION_DATE_MAX_DAYS_BACK)} max={today}
+              onChange={(e) => { setTransactionDate(e.target.value); setDateTouched(true); }}
+              onBlur={() => setDateTouched(true)}
+              aria-invalid={Boolean(dateError)} aria-describedby="transaction-date-hint"
+              className={cn(inputClass, 'pl-9', !transactionDate && 'text-muted-foreground', dateError && 'border-red-400 focus:border-red-500')} />
+          </div>
+          <div id="transaction-date-hint"><FieldHint error={Boolean(dateError)}>{dateError ?? 'Hari retur dilakukan di kasir (bukan hari kirim).'}</FieldHint></div>
+        </div>
         {RECEIPT_FIELDS.map(({ kind, label, photoLabel, required }) => {
           const validation = required || receipts[kind] ? validateReceiptNumber(receipts[kind], label) : null;
           const error = touched[kind] && validation && !validation.ok ? validation.error : null;

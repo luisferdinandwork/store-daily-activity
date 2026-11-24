@@ -43,6 +43,8 @@
 //   Data Correction (IT-only)
 //     Koreksi Setoran > Koreksi         /it/setoran-correction (fix one day's amounts, carry-over recalculated)
 //                       Riwayat Koreksi /it/setoran-correction/history (every correction, all stores)
+//     Koreksi Store Closing > Koreksi   /it/store-closing-correction (change EDC / OP/ME/VOUCHER / Sales Cash with a reason + proof)
+//                             Riwayat   /it/store-closing-correction/history
 //     Impact Visits         /ops/impact-visits (Ops can delete a draft; only IT deletes a submitted visit)
 //     Reset Petty Cash      /it/petty-cash-reset (wipe one store's petty cash: one period or all periods)
 //
@@ -207,6 +209,15 @@ const NAV: NavSection[] = [
         children: [
           { href: '/it/setoran-correction', label: 'Koreksi' },
           { href: '/it/setoran-correction/history', label: 'Riwayat Koreksi' },
+        ],
+      },
+      {
+        href: '/it/store-closing-correction',
+        label: 'Koreksi Store Closing',
+        icon: Store,
+        children: [
+          { href: '/it/store-closing-correction', label: 'Koreksi' },
+          { href: '/it/store-closing-correction/history', label: 'Riwayat Koreksi' },
         ],
       },
       // Ops page — Ops can delete a draft; only IT may delete a submitted visit.

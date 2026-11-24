@@ -1,8 +1,9 @@
 // app/api/ops/users/[userId]/route.ts
 //
 // GET   — history + upcoming-schedule snapshot for a single employee.
-// PATCH — edit an employee's name / role (employee type) / active status /
-//         password. Store transfers are NOT handled here — see
+// PATCH — edit an employee's name / role (employee type) / password.
+//         Activating / deactivating an account is IT-only (/it/users) — an
+//         `isActive` in the body is ignored. Store transfers are NOT handled here — see
 //         /api/ops/transfers, which also keeps schedules and attendance
 //         consistent when an employee moves stores.
 import { NextResponse } from 'next/server';
@@ -55,7 +56,6 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ userId
   if (body?.employeeTypeId !== undefined && body?.employeeTypeId !== null) {
     input.employeeTypeId = Number(body.employeeTypeId);
   }
-  if (typeof body?.isActive === 'boolean') input.isActive = body.isActive;
   if (typeof body?.password === 'string' && body.password.length > 0) input.password = body.password;
 
   const result = await updateEmployeeBasics(session.user.id as string, userId, input);

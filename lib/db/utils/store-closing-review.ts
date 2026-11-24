@@ -33,6 +33,7 @@ import {
 } from '@/lib/store-closing-review';
 import { toEdcEntries, type EdcEntry } from '@/lib/store-closing-edc';
 import { getHiddenStores } from '@/lib/db/utils/it-only-stores';
+import { getCorrectionMarks } from '@/lib/db/utils/store-closing-correction';
 
 const iso = (d: Date | null | undefined): string | null =>
   d instanceof Date && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
@@ -60,7 +61,7 @@ async function toRows(
   const issueIds = tasks.map((t) => t.holdIssueId).filter((id): id is number => id != null);
   const taskIds = tasks.map((t) => t.id);
 
-  const [storeRows, userRows, issueRows, edcRows] = await Promise.all([
+  const [storeRows, userRows, issueRows, edcRows, marks] = await Promise.all([
     db
       .select({ id: stores.id, name: stores.name, storeNo: stores.storeNo, areaName: areas.name })
       .from(stores)
@@ -84,6 +85,7 @@ async function toRows(
           .from(storeClosingEdcEntries)
           .where(inArray(storeClosingEdcEntries.taskId, taskIds))
       : Promise.resolve([]),
+    getCorrectionMarks(taskIds),
   ]);
 
   const edcCellsByTask = new Map<number, { taskId: number; bank: string; method: string; amount: string }[]>();
@@ -155,6 +157,9 @@ async function toRows(
       scheduledStaff: staffByStore.get(storeId) ?? [],
 
       canFix: isOnHold,
+
+      correctionCount: task ? marks.get(task.id)?.count ?? 0 : 0,
+      lastCorrection: task ? marks.get(task.id)?.last ?? null : null,
     };
   };
 

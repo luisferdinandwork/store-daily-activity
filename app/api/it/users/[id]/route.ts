@@ -2,7 +2,9 @@
 //
 // PATCH  — updates an existing user's name/role/employee type/store/area/
 //          active status, and optionally resets their password. IT-only. NIK
-//          is immutable (it's the login identifier).
+//          is immutable (it's the login identifier). Turning an account
+//          inactive also takes it off schedules (today on) and target rosters
+//          (this month on) — see lib/db/utils/user-deactivation.ts.
 // DELETE — deletes the account, always (except your own): its day-to-day
 //          records go with it, cash and shared history stays — see
 //          lib/db/utils/user-deletion.ts (./deletion previews it).
@@ -18,6 +20,7 @@ import { resolveItScope } from '@/lib/auth/it-scope';
 import { setUserHomeStore } from '@/lib/db/utils/user-store-assignment';
 import { deleteUserAccount } from '@/lib/db/utils/user-deletion';
 import { parseOptionalEmail } from '@/lib/email-address';
+import { cleanUpDeactivatedUser } from '@/lib/db/utils/user-deactivation';
 
 const SALT_ROUNDS = 10;
 
@@ -149,7 +152,13 @@ export async function PATCH(
     .where(eq(users.id, id))
     .returning({ id: users.id, nik: users.nik, name: users.name, isActive: users.isActive });
 
-  return NextResponse.json({ success: true, user: updated });
+  // Active → inactive: unassign from schedules + target rosters, history kept.
+  let deactivation = null;
+  if (existing.isActive && updated && !updated.isActive) {
+    deactivation = await cleanUpDeactivatedUser({ userId: id, actorId: scope.userId });
+  }
+
+  return NextResponse.json({ success: true, user: updated, deactivation });
 }
 
 export async function DELETE(

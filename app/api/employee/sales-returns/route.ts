@@ -3,11 +3,12 @@
 // Sales Return, staff app.
 //
 // GET  — the home store's latest returns (newest first), the employee's own marked.
-// POST — `newReceiptNumber`, optional `oldReceiptNumber`, and exactly one each of
+// POST — `newReceiptNumber`, optional `oldReceiptNumber`, `transactionDate`
+//        (YYYY-MM-DD the return was done — required), and exactly one each of
 //        `oldReceiptPhoto` and `newReceiptPhoto` in multipart/form-data; answers
 //        with the new row's id (the app then reloads the list).
-//        The filer and the time are never taken from the request: the user is the
-//        session user, the date is the moment this handler stores the row. Photos
+//        The filer and the upload time are never taken from the request: the user
+//        is the session user, `createdAt` is the moment this handler stores the row. Photos
 //        go to object storage first (all validated before any is uploaded) and the
 //        row is written last; if that write fails the uploads are removed again.
 
@@ -24,6 +25,7 @@ import { sniffImageOf } from '@/lib/upload-validation';
 import {
   validateSalesReturnPhotos,
   validateSalesReturnReceipts,
+  validateTransactionDate,
 } from '@/lib/sales-returns';
 import { todayJakarta } from '@/lib/finance/dates';
 
@@ -79,6 +81,9 @@ export async function POST(req: NextRequest) {
   );
   if (!receipt.ok) return fail(receipt.error, 400);
 
+  const transactionDate = validateTransactionDate(String(form.get('transactionDate') ?? ''));
+  if (!transactionDate.ok) return fail(transactionDate.error, 400);
+
   const photoCheck = validateSalesReturnPhotos(form);
   if (!photoCheck.ok) return fail(photoCheck.error, photoCheck.status);
   const { files } = photoCheck;
@@ -126,6 +131,7 @@ export async function POST(req: NextRequest) {
       newReceiptNumber: receipt.newReceiptNumber,
       oldReceiptImageUrl: uploaded[0]!,
       newReceiptImageUrl: uploaded[1]!,
+      transactionDate: transactionDate.value,
     });
   } catch (err) {
     console.error('[POST /api/employee/sales-returns]', err);

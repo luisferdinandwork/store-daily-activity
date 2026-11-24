@@ -42,6 +42,7 @@ import { asc, eq, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { users, userRoles, employeeTypes, stores, areas } from '@/lib/db/schema';
 import { setUserHomeStore } from '@/lib/db/utils/user-store-assignment';
+import { cleanUpDeactivatedUser } from '@/lib/db/utils/user-deactivation';
 import { deptCodeForStoreNo } from '@/lib/store-dept-codes';
 import { findDuplicatePic1 } from '@/lib/store-pic1';
 
@@ -809,6 +810,10 @@ export async function buildUserImportReport(
           }
 
           await db.update(users).set(updates).where(eq(users.id, existing.id));
+          // Status column turned an active account inactive → same clean-up as IT's edit.
+          if (existing.isActive && !isActive) {
+            await cleanUpDeactivatedUser({ userId: existing.id, actorId: opts.assignedBy });
+          }
         }
         result.committed = true;
       } catch (err) {

@@ -701,6 +701,52 @@ export async function addAllStoreStaffToRoster(params: {
   return { added, alreadyOnRoster: staff.length - added, meta };
 }
 
+/**
+ * IT deactivated an account: take the employee off every store's target
+ * roster from `fromYearMonth` (the current month) on — the same delete Ops'
+ * "remove" does — and let the rest of each roster fall back to the system
+ * defaults (target_allocation_templates) for the new headcount: Ops overrides
+ * on those rosters are cleared, then syncRosterPercentages() re-splits.
+ * Earlier months stay untouched, and so do sales: actuals are read live from
+ * BC by store + NIK, so the store's total keeps what they sold.
+ */
+export async function removeUserFromTargetRosters(params: {
+  userId: string;
+  fromYearMonth: string;
+  updatedBy?: string | null;
+}): Promise<{ removed: number; rosters: Array<{ storeId: number; yearMonth: string; headcount: number }> }> {
+  const removedRows = await db
+    .delete(employeeMonthlyTargets)
+    .where(
+      and(
+        eq(employeeMonthlyTargets.userId, params.userId),
+        gte(employeeMonthlyTargets.yearMonth, params.fromYearMonth),
+      ),
+    )
+    .returning({ storeId: employeeMonthlyTargets.storeId, yearMonth: employeeMonthlyTargets.yearMonth });
+
+  const keys = new Map<string, { storeId: number; yearMonth: string }>();
+  for (const r of removedRows) keys.set(`${r.storeId}|${r.yearMonth}`, r);
+
+  const rosters: Array<{ storeId: number; yearMonth: string; headcount: number }> = [];
+  for (const { storeId, yearMonth } of keys.values()) {
+    await db
+      .update(employeeMonthlyTargets)
+      .set({ isPercentageOverridden: false, updatedBy: params.updatedBy ?? undefined, updatedAt: new Date() })
+      .where(
+        and(
+          eq(employeeMonthlyTargets.storeId, storeId),
+          eq(employeeMonthlyTargets.yearMonth, yearMonth),
+          eq(employeeMonthlyTargets.isPercentageOverridden, true),
+        ),
+      );
+    const meta = await syncRosterPercentages({ storeId, yearMonth, updatedBy: params.updatedBy });
+    rosters.push({ storeId, yearMonth, headcount: meta.headcount });
+  }
+
+  return { removed: removedRows.length, rosters };
+}
+
 export async function setEmployeeMonthlyPercentage(params: {
   employeeMonthlyTargetId: number;
   percentage: number;

@@ -2,13 +2,13 @@
 //
 // Sales Return — an employee files the POS receipt of a customer return from
 // the staff app: old/new receipt numbers + one identified photo of each receipt.
-// Who and when are never typed: `userId` is the session user and `createdAt`
-// is the moment of upload. Ops (own area) and Finance (all stores) browse them.
+// Who is never typed: `userId` is the session user and `createdAt` is the moment
+// of upload; the employee types the day of the return itself (`transactionDate`). Ops (own area) and Finance (all stores) browse them.
 //
 // `storeId` is the filer's home store at the time — kept on the row so a later
 // transfer of the employee doesn't move old returns to another store.
 
-import { pgTable, serial, text, integer, timestamp, index } from 'drizzle-orm/pg-core';
+import { pgTable, serial, text, integer, timestamp, date, index } from 'drizzle-orm/pg-core';
 
 import { stores, users } from './core';
 
@@ -36,6 +36,11 @@ export const salesReturns = pgTable(
     // JSON array of public storage URLs (the codebase's photo-column convention).
     imageUrls: text('image_urls').notNull(),
 
+    // The Jakarta calendar day the return was done at the till — typed by the
+    // employee (validateTransactionDate). NULL on rows filed before migration 0053.
+    // `createdAt` below stays the moment of upload; Finance sees both.
+    transactionDate: date('transaction_date', { mode: 'string' }),
+
     // Set explicitly on insert (`new Date()`): the DB session runs in Asia/Jakarta,
     // so a defaultNow() value would read back 7h off through Drizzle.
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -44,6 +49,7 @@ export const salesReturns = pgTable(
     storeCreatedIdx: index('sales_returns_store_created_idx').on(t.storeId, t.createdAt),
     createdIdx: index('sales_returns_created_idx').on(t.createdAt),
     receiptIdx: index('sales_returns_receipt_idx').on(t.receiptNumber),
+    transactionIdx: index('sales_returns_transaction_idx').on(t.transactionDate),
   }),
 );
 

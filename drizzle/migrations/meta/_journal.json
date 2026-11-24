@@ -372,6 +372,13 @@
       "when": 1795150129865,
       "tag": "0052_store_storage_locations",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795495012880,
+      "tag": "0053_sales_return_tx_date_closing_corrections",
+      "breakpoints": true
     }
   ]
 }

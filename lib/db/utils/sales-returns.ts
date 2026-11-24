@@ -34,6 +34,8 @@ export async function createSalesReturn(input: {
   newReceiptNumber: string;
   oldReceiptImageUrl: string;
   newReceiptImageUrl: string;
+  /** YYYY-MM-DD the return was done, already validated (validateTransactionDate). */
+  transactionDate: string;
 }): Promise<{ id: number; createdAt: string }> {
   const createdAt = new Date();
   const [row] = await db
@@ -47,6 +49,7 @@ export async function createSalesReturn(input: {
       oldReceiptImageUrl: input.oldReceiptImageUrl,
       newReceiptImageUrl: input.newReceiptImageUrl,
       imageUrls: JSON.stringify([input.oldReceiptImageUrl, input.newReceiptImageUrl]),
+      transactionDate: input.transactionDate,
       createdAt,
     })
     .returning({ id: sr.id });
@@ -67,6 +70,7 @@ export async function listStoreSalesReturns(storeId: number, userId: string): Pr
       imageUrls: sr.imageUrls,
       userId: sr.userId,
       uploadedByName: sql<string>`COALESCE(${users.name}, 'Unknown')`,
+      transactionDate: sr.transactionDate,
       createdAt: sr.createdAt,
     })
     .from(sr)
@@ -85,6 +89,7 @@ export async function listStoreSalesReturns(storeId: number, userId: string): Pr
     imageUrls: parseImageUrls(r.imageUrls),
     uploadedByName: r.uploadedByName,
     mine: r.userId === userId,
+    transactionDate: r.transactionDate,
     createdAt: new Date(r.createdAt).toISOString(),
   }));
 }
@@ -182,6 +187,7 @@ export async function getSalesReturns(f: SalesReturnFilters): Promise<SalesRetur
   const page = Math.min(Math.max(1, f.page), totalPages);
   const sortColumn = {
     date: sr.createdAt,
+    transaction: sr.transactionDate,
     store: stores.name,
     newReceipt: sr.newReceiptNumber,
     oldReceipt: sr.oldReceiptNumber,
@@ -207,6 +213,7 @@ export async function getSalesReturns(f: SalesReturnFilters): Promise<SalesRetur
               newReceiptImageUrl: sr.newReceiptImageUrl,
               imageUrls: sr.imageUrls,
               uploadedBy: sql<string>`COALESCE(${users.name}, 'Unknown')`,
+              transactionDate: sr.transactionDate,
               createdAt: sr.createdAt,
             })
             .from(sr)
@@ -229,6 +236,7 @@ export async function getSalesReturns(f: SalesReturnFilters): Promise<SalesRetur
           newReceiptImageUrl: r.newReceiptImageUrl,
           imageUrls: parseImageUrls(r.imageUrls),
           uploadedBy: r.uploadedBy,
+          transactionDate: r.transactionDate,
           createdAt: new Date(r.createdAt).toISOString(),
         }));
 

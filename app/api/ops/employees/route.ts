@@ -7,7 +7,7 @@ import { getServerSession }          from 'next-auth';
 import { authOptions }               from '@/lib/auth';
 import { db }                        from '@/lib/db';
 import { users, userRoles, employeeTypes } from '@/lib/db/schema';
-import { and, eq }                   from 'drizzle-orm';
+import { and, eq, isNull }           from 'drizzle-orm';
 
 import { assertStoreInActorArea, getOpsActor, parseStoreId } from '../tasks/_helpers';
 
@@ -43,6 +43,8 @@ export async function GET(req: NextRequest) {
       and(
         eq(users.homeStoreId, storeId),
         eq(userRoles.code, 'employee'),
+        eq(users.isActive, true),
+        isNull(users.deletedAt),
       ),
     )
     .orderBy(users.name);

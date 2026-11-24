@@ -72,7 +72,7 @@ export async function GET() {
         .select({ id: users.id, name: users.name, nik: users.nik, areaId: users.areaId })
         .from(users)
         .innerJoin(employeeTypes, eq(employeeTypes.id, users.employeeTypeId))
-        .where(and(eq(employeeTypes.code, 'ops_area'), isNull(users.deletedAt), notHiddenArea(users.areaId, hidden.areaIds)))
+        .where(and(eq(employeeTypes.code, 'ops_area'), eq(users.isActive, true), isNull(users.deletedAt), notHiddenArea(users.areaId, hidden.areaIds)))
         .orderBy(users.name),
       db
         .select({ name: users.name, nik: users.nik, storeId: users.homeStoreId, type: employeeTypes.code })

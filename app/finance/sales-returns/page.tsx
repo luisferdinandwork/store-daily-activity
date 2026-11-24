@@ -226,7 +226,7 @@ export default function FinanceSalesReturnsPage() {
             </select>
             <div className="flex h-9 items-stretch overflow-hidden rounded-md border border-slate-300 bg-white text-sm">
               <label htmlFor="return-sort" className="flex items-center gap-1.5 pl-2.5 text-slate-500"><ArrowUpDown className="h-3.5 w-3.5" /><span className="sr-only">Urutkan retur</span></label>
-              <select id="return-sort" value={sort.key} onChange={(e) => { const key = e.target.value as SalesReturnSortKey; changeSort({ key, dir: key === 'date' ? 'desc' : 'asc' }); }}
+              <select id="return-sort" value={sort.key} onChange={(e) => { const key = e.target.value as SalesReturnSortKey; changeSort({ key, dir: key === 'date' || key === 'transaction' ? 'desc' : 'asc' }); }}
                 className="min-w-0 cursor-pointer bg-transparent pl-1.5 pr-2 text-sm font-medium text-slate-700 focus:outline-none">
                 {Object.entries(SALES_RETURN_SORT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </select>
