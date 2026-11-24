@@ -17,24 +17,32 @@ import {
   type BinListSync,
   type BinProgressPhase,
   type BinRoundStatus,
+  type DayTileState,
 } from '@/lib/bin-round';
+import type { BinCheckReason } from '@/lib/bin-check';
 
 // ─── Panels ──────────────────────────────────────────────────────────────────
 
 export type RoundPanel = 'ops' | 'audit';
 
-/** Where each panel's pages and API live. Audit also links a bin to the day's full BC scan (Hasil Cek Bin). */
-export const PANEL_ROUTES: Record<RoundPanel, { api: string; page: string; scope: string; dayHref?: (storeId: number, date: string) => string }> = {
+/** Where each panel's pages and API live. */
+export const PANEL_ROUTES: Record<RoundPanel, { api: string; page: string; scope: string }> = {
   ops: { api: '/api/ops/bin-check', page: '/ops/bin-check', scope: 'OPS · Operations' },
-  audit: {
-    api: '/api/audit/bin-progress',
-    page: '/audit/bin-progress',
-    scope: 'Audit · Cek Bin & SO',
-    dayHref: (storeId, date) => `/audit/cek-bin/${storeId}/${date}`,
-  },
+  audit: { api: '/api/audit/bin-progress', page: '/audit/bin-progress', scope: 'Audit · Cek Bin & SO' },
 };
 
 export const withMonth = (path: string, month: string) => (month === currentYearMonth() ? path : `${path}?month=${month}`);
+
+/** The store page's two tabs: every bin of the month, or the month day by day (`?view=harian`). */
+export type StoreView = 'bins' | 'daily';
+
+export function storePageHref(path: string, month: string, view: StoreView): string {
+  const params = new URLSearchParams();
+  if (month !== currentYearMonth()) params.set('month', month);
+  if (view === 'daily') params.set('view', 'harian');
+  const q = params.toString();
+  return q ? `${path}?${q}` : path;
+}
 
 // ─── Data ────────────────────────────────────────────────────────────────────
 
@@ -146,6 +154,34 @@ export function StatusChip({ status, children }: { status: BinRoundStatus; child
       {children ?? look.label}
     </span>
   );
+}
+
+/**
+ * A bin on a day of the "Harian" tab (and the verdict in the bin modal): green when right, YELLOW when the check found
+ * a mistake (by request — the month's bin list keeps its red "Salah" chip), grey when not scanned.
+ */
+export const DAY_TILE_LOOK: Record<DayTileState, { label: string; tone: Tone }> = {
+  correct: { label: 'Benar', tone: 'success' },
+  wrong: { label: 'Ada kesalahan', tone: 'warning' },
+  not_scanned: { label: 'Belum / tidak di-scan', tone: 'muted' },
+};
+
+/** Each BC mistake keeps one colour (chip, stripe of a highlighted item line). */
+export const REASON_TONE: Record<BinCheckReason, Tone> = {
+  qty_lower: 'warning',
+  qty_higher: 'info',
+  misplaced: 'active',
+  not_scanned: 'sick',
+  not_found: 'danger',
+  unknown: 'neutral',
+};
+
+const WEEKDAY_DAY = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** "Sen, 24 Nov" */
+export function dayLabel(day: string | null | undefined): string {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return '—';
+  return WEEKDAY_DAY.format(new Date(`${day}T00:00:00Z`));
 }
 
 export const PHASE_TONE: Record<BinProgressPhase, Tone> = {

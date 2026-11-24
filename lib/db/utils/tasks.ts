@@ -34,7 +34,7 @@ import { getExpectedTaskSlots, missingTaskSlots, storeDayKey } from '@/lib/db/ut
 import { getShiftCodeById } from '@/lib/db/utils/shift-lookup';
 import { jakartaDateKey, jakartaDayRange, jakartaDaysRange } from '@/lib/day-bucket';
 import type { GeoPoint } from '@/lib/geo';
-import { assertInGeofence, checkStoreGeofence } from '@/lib/db/utils/geofence';
+import { assertInGeofence, checkReceivingGeofence, checkStoreGeofence } from '@/lib/db/utils/geofence';
 import { getHiddenStores, notHiddenStore } from '@/lib/db/utils/it-only-stores';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -56,10 +56,15 @@ export type TaskResult<T = void> =
 export type { GeoPoint };
 
 export type TaskAccessStatus =
-  | { status: 'ok' }
+  /** place: Item Receiving only — the storage location the employee is in (absent = the store). */
+  | { status: 'ok'; place?: string | null }
   /** onBreak: checked in but out on a break — back + check in again first. */
   | { status: 'not_checked_in'; onBreak?: boolean; breakOutTime?: string | null }
-  | { status: 'outside_geofence'; distanceM: number; radiusM: number; accuracyM: number | null }
+  /**
+   * Item Receiving adds `place` (the nearest point: null = the store, else a
+   * storage location's name) and `storageCount` (how many storage points count).
+   */
+  | { status: 'outside_geofence'; distanceM: number; radiusM: number; accuracyM: number | null; place?: string | null; storageCount?: number }
   | { status: 'geo_unavailable' };
 
 // ─── Submit input types ───────────────────────────────────────────────────────
@@ -202,11 +207,17 @@ async function assertCanProgressTask(
   return null;
 }
 
+/**
+ * `fences: 'receiving'` = Item Receiving: inside the store OR one of its
+ * storage locations (store_storage_locations) is fine. Everything else uses
+ * the store's own geotag only.
+ */
 export async function getTaskAccessStatus(
   scheduleId: number,
   storeId:    number,
   geo:        GeoPoint | null,
   requireGeo = true,
+  fences: 'store' | 'receiving' = 'store',
 ): Promise<TaskAccessStatus> {
   const gate = await getTaskAttendanceGate(scheduleId);
   if (!gate.ok) {
@@ -216,6 +227,23 @@ export async function getTaskAccessStatus(
   }
   if (!requireGeo) return { status: 'ok' };
   if (!geo)       return { status: 'geo_unavailable' };
+
+  if (fences === 'receiving') {
+    const multi = await checkReceivingGeofence(storeId, geo);
+    if (!multi) return { status: 'ok' };
+    const place = multi.fence.kind === 'storage' ? multi.fence.name : null;
+    if (!multi.inside) {
+      return {
+        status: 'outside_geofence',
+        distanceM: multi.verdict.distanceM,
+        radiusM: multi.verdict.radiusM,
+        accuracyM: multi.verdict.accuracyM,
+        place,
+        storageCount: multi.storageCount,
+      };
+    }
+    return { status: 'ok', place };
+  }
 
   const verdict = await checkStoreGeofence(storeId, geo);
   if (verdict && !verdict.inside) {

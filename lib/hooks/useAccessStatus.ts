@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoPoint } from './useGeo';
 
 export type AccessStatus =
-  | { status: 'ok' }
+  /** place: Item Receiving only — the storage location the employee is in (absent/null = the store). */
+  | { status: 'ok'; place?: string | null }
   /** onBreak: checked in but out on a break — back + check in again first. */
   | { status: 'not_checked_in'; onBreak?: boolean; breakOutTime?: string | null }
-  | { status: 'outside_geofence'; distanceM: number; radiusM: number; accuracyM?: number | null }
+  /** place / storageCount: Item Receiving only — nearest point (null = the store) and how many storage points count. */
+  | { status: 'outside_geofence'; distanceM: number; radiusM: number; accuracyM?: number | null; place?: string | null; storageCount?: number }
   | { status: 'geo_unavailable' }
   | { status: 'validation_unavailable'; error?: string };
 

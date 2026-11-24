@@ -86,6 +86,62 @@ export function evaluateGeofence(fix: GeoPoint, fence: Geofence): GeofenceVerdic
   };
 }
 
+// ─── Several fences (Item Receiving: the store + its storage locations) ──────
+
+export interface NamedGeofence extends Geofence {
+  /** 'store' = stores.latitude/longitude; 'storage' = a store_storage_locations row. */
+  kind: 'store' | 'storage';
+  /** What staff read: "toko" for the store, the storage location's own name otherwise. */
+  name: string;
+}
+
+export interface MultiGeofenceVerdict {
+  inside: boolean;
+  /** The fence the fix is inside, or — when outside all — the one it is closest to passing. */
+  fence: NamedGeofence;
+  verdict: GeofenceVerdict;
+  /** The store's own verdict when the store has a fence (always reported in errors). */
+  store: GeofenceVerdict | null;
+  /** How many storage fences were checked. */
+  storageCount: number;
+}
+
+/**
+ * Inside ANY of the fences? Inside wins (the nearest such fence); outside all,
+ * the fence with the smallest overshoot (distance − allowed) is reported, so
+ * the message points at the place the employee most likely meant to be.
+ * Null when there are no fences (nothing to check).
+ */
+export function evaluateGeofences(fix: GeoPoint, fences: NamedGeofence[]): MultiGeofenceVerdict | null {
+  if (fences.length === 0) return null;
+  const accuracy = Math.min(parseAccuracy(fix.accuracy) ?? 0, MAX_ACCURACY_ALLOWANCE_M);
+  const judged = fences.map((fence) => {
+    const verdict = evaluateGeofence(fix, fence);
+    return { fence, verdict, overshoot: verdict.distanceM - (verdict.radiusM + accuracy) };
+  });
+  const insideOnes = judged.filter((j) => j.verdict.inside).sort((a, b) => a.verdict.distanceM - b.verdict.distanceM);
+  const pick = insideOnes[0] ?? [...judged].sort((a, b) => a.overshoot - b.overshoot)[0];
+  return {
+    inside: insideOnes.length > 0,
+    fence: pick.fence,
+    verdict: pick.verdict,
+    store: judged.find((j) => j.fence.kind === 'store')?.verdict ?? null,
+    storageCount: fences.filter((f) => f.kind === 'storage').length,
+  };
+}
+
+/** Indonesian rejection message for Item Receiving when the fix is outside the store AND every storage. */
+export function multiGeofenceErrorMessage(v: MultiGeofenceVerdict): string {
+  if (v.storageCount === 0) return geofenceErrorMessage(v.verdict);
+  const parts: string[] = [];
+  if (v.store) parts.push(`${v.store.distanceM}m dari toko (batas: ${v.store.radiusM}m)`);
+  if (v.fence.kind === 'storage') parts.push(`${v.verdict.distanceM}m dari ${v.fence.name} (batas: ${v.verdict.radiusM}m)`);
+  const base = `Kamu terdeteksi ${parts.join(' dan ')}.`;
+  return isPoorAccuracy(v.verdict.accuracyM)
+    ? `${base} Sinyal GPS lemah (akurasi ±${v.verdict.accuracyM}m). ${WEAK_GPS_TIP}`
+    : `${base} Receiving bisa dikonfirmasi di toko atau di lokasi storage toko ini.`;
+}
+
 export function isPoorAccuracy(accuracyM: number | null | undefined): boolean {
   return accuracyM != null && accuracyM > POOR_ACCURACY_M;
 }

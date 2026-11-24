@@ -52,6 +52,20 @@ export interface BinCheckIssue {
   statusText: string | null;
 }
 
+/**
+ * What was scanned in ONE bin on the day, right AND wrong lines together (the Cek Bin task is done when every bin
+ * of the day's list reached its minimum quantity — see binScanProgress in lib/bin-round.ts).
+ */
+export interface BinCheckBinTotals {
+  binCode: string;
+  /** Σ scanQuantity of the bin's item lines. */
+  scanQuantity: number;
+  /** Σ binQuantity of the bin's item lines (what BC says the bin holds). */
+  binQuantity: number;
+  /** Item lines BC compared in the bin. */
+  lines: number;
+}
+
 export interface BinCheckResult {
   state: BinCheckState;
   /** Jakarta day (YYYY-MM-DD) and BC location the result belongs to. */
@@ -59,6 +73,8 @@ export interface BinCheckResult {
   location: string;
   /** Wrong results only — correct ones are counted, never listed. */
   issues: BinCheckIssue[];
+  /** Quantities per scanned bin (empty when the headers feed failed — see `quantitiesAvailable`). */
+  bins: BinCheckBinTotals[];
   /** Distinct bins BC has a check for on that day. 0 = nothing scanned yet. */
   checkedBins: number;
   /** Item lines that were right (a count for the all-clear message only). */
@@ -101,13 +117,13 @@ export const BIN_CHECK_REASON_META: Record<
   },
   not_scanned: {
     label: 'Not Scanned',
-    hint: 'Menurut BC barang ada di bin ini, tapi tidak ikut ter-scan. Cari lagi di bin-nya.',
+    hint: 'Secara sistem barang tercatat di bin ini, namun fisiknya tidak ter-scan atau tidak ada di bin ini.',
     order: 3,
     hasCorrectBin: true,
   },
   not_found: {
     label: 'Not Found',
-    hint: 'Barang tidak ketemu saat scan. Cari lagi di bin-nya atau tanya tim OPS.',
+    hint: 'Barang yang di-scan tidak ada di bin manapun.',
     order: 4,
     hasCorrectBin: false,
   },
@@ -284,7 +300,7 @@ export function buildBinCheckIssues(input: {
   summaries: unknown[] | null;
   location: string;
   day: string;
-}): { issues: BinCheckIssue[]; checkedBins: number; okItems: number; quantitiesAvailable: boolean } {
+}): { issues: BinCheckIssue[]; bins: BinCheckBinTotals[]; checkedBins: number; okItems: number; quantitiesAvailable: boolean } {
   const wantLocation = input.location.trim().toUpperCase();
   const belongs = (row: { location?: string; date?: string }) =>
     (!row.location || row.location.trim().toUpperCase() === wantLocation) &&
@@ -292,6 +308,7 @@ export function buildBinCheckIssues(input: {
 
   const issues = new Map<string, BinCheckIssue>();
   const checkedBins = new Set<string>();
+  const totals = new Map<string, BinCheckBinTotals>();
   let okItems = 0;
 
   if (input.headers) {
@@ -301,6 +318,9 @@ export function buildBinCheckIssues(input: {
       if (raw.checked === false) continue;
       const headerBin = raw.binCode.trim();
       checkedBins.add(headerBin.toUpperCase());
+      // A scanned bin always has a total (several headers of one bin add up), even with no lines.
+      let binTotals = totals.get(headerBin.toUpperCase());
+      if (!binTotals) totals.set(headerBin.toUpperCase(), (binTotals = { binCode: headerBin, scanQuantity: 0, binQuantity: 0, lines: 0 }));
 
       const lines = Array.isArray(raw.ppBinContentCheckLines) ? raw.ppBinContentCheckLines : [];
       for (const rawLine of lines) {
@@ -310,6 +330,9 @@ export function buildBinCheckIssues(input: {
 
         const scan = toQty(line.scanQuantity);
         const inBin = toQty(line.binQuantity);
+        binTotals.scanQuantity += scan ?? 0;
+        binTotals.binQuantity += inBin ?? 0;
+        binTotals.lines += 1;
         const verdict = judgeStatus(line.binContentCheckStatus, scan, inBin);
         if (!verdict.wrong) {
           okItems += 1;
@@ -378,6 +401,7 @@ export function buildBinCheckIssues(input: {
 
   return {
     issues: sorted,
+    bins: [...totals.values()].sort((a, b) => compareNatural(a.binCode, b.binCode)),
     checkedBins: checkedBins.size,
     okItems,
     quantitiesAvailable: input.headers !== null,

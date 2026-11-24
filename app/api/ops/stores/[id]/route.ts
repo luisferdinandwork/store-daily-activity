@@ -2,6 +2,8 @@
 //
 // PATCH /api/ops/stores/:id
 //   → update a store's name, address, latitude/longitude, or geofence radius.
+//   → IT only: replace the store's storage locations (storageLocations: the
+//     full list) — extra geotags that count ONLY for Item Receiving.
 //   → IT only: set the BC dept code (deptCode), the store mailbox used by
 //     "Lupa password" (email), and move the store through its lifecycle
 //     (status: ready_to_open → active → close, + optional statusNote).
@@ -22,6 +24,8 @@ import { changeStoreStatus } from '@/lib/db/utils/store-status';
 import { isStoreStatus } from '@/lib/store-status';
 import { parseStoreEmail } from '@/lib/store-email';
 import { isStoreHidden } from '@/lib/db/utils/it-only-stores';
+import { parseStorageLocations, type StorageLocationInput } from '@/lib/store-storage-locations';
+import { getStorageLocations, replaceStorageLocations } from '@/lib/db/utils/store-storage-locations';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -88,6 +92,29 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         { status: 403 },
       );
     }
+  }
+
+  // Storage locations (Item Receiving only): validated up front, written after
+  // the store row so a refused status change saves nothing.
+  let storageLocations: StorageLocationInput[] | null = null;
+  if ('storageLocations' in (body ?? {})) {
+    if (!(await resolveItScope()).ok) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: only IT can change a store's storage locations." },
+        { status: 403 },
+      );
+    }
+    const parsed = parseStorageLocations(body.storageLocations);
+    if (!parsed.ok) return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
+    const own = new Set((await getStorageLocations(id)).map((l) => l.id));
+    const gone = parsed.value.find((l) => l.id !== undefined && !own.has(l.id));
+    if (gone) {
+      return NextResponse.json(
+        { success: false, error: `Storage location "${gone.name}" no longer exists — reload and try again.` },
+        { status: 409 },
+      );
+    }
+    storageLocations = parsed.value;
   }
 
   if ('latitude' in (body ?? {})) {
@@ -185,6 +212,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const [updated] = await db.update(stores).set(updates).where(eq(stores.id, id)).returning();
 
+  let savedStorage = null;
+  if (storageLocations) {
+    const saved = await replaceStorageLocations(id, storageLocations, scope.userId);
+    if (!saved.success) return NextResponse.json({ success: false, error: saved.error }, { status: 409 });
+    savedStorage = saved.data;
+  }
+
   const { deptCode, email, ...publicStore } = updated;
-  return NextResponse.json({ success: true, store: isIt ? { ...publicStore, deptCode, email } : publicStore });
+  const storageLocationsOut = savedStorage ?? await getStorageLocations(id);
+  return NextResponse.json({
+    success: true,
+    store: isIt
+      ? { ...publicStore, deptCode, email, storageLocations: storageLocationsOut }
+      : { ...publicStore, storageLocations: storageLocationsOut },
+  });
 }

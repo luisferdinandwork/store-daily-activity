@@ -13,6 +13,7 @@ import { itemDroppingEntries, itemDroppingTasks, itemReturnEntries, itemReturnTa
 import { confirmItemDropping, confirmItemReturn, type GeoPoint } from '@/lib/db/utils/item-transfers';
 import { jakartaDateKey, jakartaDayRange } from '@/lib/day-bucket';
 import { parseAccuracy } from '@/lib/geo';
+import { taskRequiresLocation } from '@/lib/db/utils/task-location';
 
 async function findOwnScheduleForTask(userId: string, storeId: number, date: Date) {
   // The task's Jakarta calendar day, whatever zone the server runs in.
@@ -67,7 +68,10 @@ export async function POST(req: NextRequest) {
 
   const lat = Number(body.lat ?? body.latitude);
   const lng = Number(body.lng ?? body.longitude);
-  const skipGeo = Boolean(body.skipGeo);
+  // Whether location is needed is IT's Task Management setting, read here —
+  // never the client's say-so (a `skipGeo: true` body used to bypass the
+  // geofence, which would make the store / storage geotags meaningless).
+  const skipGeo = !(await taskRequiresLocation(kind === 'dropping' ? 'item_dropping' : 'item_return'));
   if (!skipGeo && (!Number.isFinite(lat) || !Number.isFinite(lng))) {
     return NextResponse.json(
       { success: false, error: 'Geolokasi tidak valid. Aktifkan GPS dan coba lagi.' },

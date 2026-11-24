@@ -116,7 +116,7 @@ export default function AuditDashboardPage() {
           {
             title: 'Cek Bin & Stock Opname',
             links: [
-              { href: '/audit/cek-bin', label: 'Hasil Cek Bin', hint: 'Benar vs salah per hari, semua toko', Icon: ScanLine },
+              { href: '/audit/bin-progress', label: 'Progres Cek Bin', hint: 'Semua bin & harian per toko, benar vs salah', Icon: ScanLine },
               { href: '/audit/stock-opname', label: 'Stock Opname', hint: 'Hasil SO toko dari Business Central', Icon: ClipboardCheck },
               { href: '/audit/berita-acara-so', label: 'Berita Acara SO', hint: 'BA SO & Surat Pernyataan', Icon: FileText },
             ],

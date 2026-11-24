@@ -31,6 +31,8 @@ import { jakartaDayRange, jakartaDayStart, jakartaTodayKey, jakartaWallClock } f
 import { getStoreSummariesForRange } from '@/lib/db/utils/tasks';
 import { isStoreStatus, type StoreStatus } from '@/lib/store-status';
 import { parseStoreEmail } from '@/lib/store-email';
+import { parseStorageLocations, type StorageLocationInput, type StorageLocationView } from '@/lib/store-storage-locations';
+import { getStorageLocationsByStore, replaceStorageLocations } from '@/lib/db/utils/store-storage-locations';
 import { EMPTY_COUNTS, pickDayStatus, tallyPeople, type AttendanceCounts } from '@/lib/attendance-health';
 
 // ─── Public types (consumed by the page) ─────────────────────────────────────
@@ -68,6 +70,8 @@ export type StoreRow = {
   latitude: string | null;
   longitude: string | null;
   geofenceRadiusM: string | null;
+  /** Extra geotags for the store's storage — count ONLY for Item Receiving. IT edits them. */
+  storageLocations: StorageLocationView[];
   pettyCashBalance: string;
   /** Lifecycle — see lib/store-status.ts. */
   status: StoreStatus;
@@ -193,7 +197,10 @@ export async function GET(): Promise<NextResponse<StoresApiResponse>> {
   const storeIds = storeRows.map((s) => s.id);
 
   // 4. Task stats (UNION ALL across all task tables)
-  const taskStatsMap = await fetchTaskStats(storeIds);
+  const [taskStatsMap, storageByStore] = await Promise.all([
+    fetchTaskStats(storeIds),
+    getStorageLocationsByStore(storeIds),
+  ]);
 
   // 5. Today's schedule + attendance. One row per scheduled shift, joined to
   //    its attendance record (if the employee has checked in / Ops recorded
@@ -360,6 +367,7 @@ export async function GET(): Promise<NextResponse<StoresApiResponse>> {
       latitude: store.latitude,
       longitude: store.longitude,
       geofenceRadiusM: store.geofenceRadiusM,
+      storageLocations: storageByStore.get(store.id) ?? [],
       pettyCashBalance: store.pettyCashBalance ?? '0',
       status: store.status,
       closedAt: store.closedAt ? store.closedAt.toISOString() : null,
@@ -463,6 +471,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Geofence radius must be a positive number.' }, { status: 400 });
   }
 
+  // Storage locations (Item Receiving only) are IT-only, like the location.
+  let storageLocations: StorageLocationInput[] = [];
+  if (body?.storageLocations !== undefined) {
+    if (!(await resolveItScope()).ok) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden: only IT can set a store's storage locations." },
+        { status: 403 },
+      );
+    }
+    const parsed = parseStorageLocations(body.storageLocations);
+    if (!parsed.ok) return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
+    if (parsed.value.some((l) => l.id !== undefined)) {
+      return NextResponse.json({ success: false, error: 'A new store has no saved storage locations yet.' }, { status: 400 });
+    }
+    storageLocations = parsed.value;
+  }
+
   const [existing] = await db.select({ id: stores.id }).from(stores).where(eq(stores.storeNo, storeNo)).limit(1);
   if (existing) {
     return NextResponse.json({ success: false, error: `A store with code "${storeNo}" already exists.` }, { status: 409 });
@@ -541,6 +566,13 @@ export async function POST(request: NextRequest) {
     changedBy: scope.userId,
     note: 'Store created',
   });
+
+  if (storageLocations.length > 0) {
+    const saved = await replaceStorageLocations(created.id, storageLocations, scope.userId);
+    if (!saved.success) {
+      return NextResponse.json({ success: false, error: `Store created, but its storage locations were not saved: ${saved.error}` }, { status: 500 });
+    }
+  }
 
   const { deptCode: createdDeptCode, email: createdEmail, ...publicStore } = created;
   return NextResponse.json({

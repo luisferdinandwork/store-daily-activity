@@ -9,6 +9,9 @@
 //   GET  detail     /<storeId>?month=YYYY-MM[&refresh=1] → { success, data: BinProgressDetail }
 //   POST sync       /<storeId> {}                      → { success, queued } (reads the store's bin list from BC
 //                                                         again, in the background)
+//   GET  result     /<storeId>/result?bin=CODE&date=YYYY-MM-DD[&refresh=1]
+//                                                      → { success, data: BinDayResult } — what BC answered for ONE bin
+//                                                         that day, every item line (the store page's bin modal)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { NextResponse } from 'next/server';
@@ -16,8 +19,10 @@ import { NextResponse } from 'next/server';
 import { guardApi } from '@/lib/auth/guards';
 import { loadOpsActor } from '@/lib/auth/ops-actor';
 import { resolveAuditScope } from '@/lib/audit/scope';
-import { jakartaTodayKey } from '@/lib/day-bucket';
-import { isYearMonth, yearMonthOfDay } from '@/lib/bin-round';
+import { isDayKey, jakartaTodayKey } from '@/lib/day-bucket';
+import { isYearMonth, normalizeBinCode, yearMonthOfDay } from '@/lib/bin-round';
+import { binDayLines, type BinDayResult } from '@/lib/bin-check-detail';
+import { getBinCheckDayHeaders } from '@/lib/bc/bin-check-audit';
 import { getBinProgressDetail, getBinProgressOverview, listRoundStores, requestBinListSync } from '@/lib/db/utils/bin-round';
 
 export type RoundScope = { ok: true; areaId: number | null } | { ok: false; status: number; error: string };
@@ -99,5 +104,27 @@ export async function handleSync(scope: RoundScope, rawStoreId: string) {
   } catch (err) {
     console.error('[bin-round] sync failed', err);
     return fail('Gagal meminta daftar bin dari BC.', 500);
+  }
+}
+
+export async function handleBinResult(req: Request, scope: RoundScope, rawStoreId: string) {
+  if (!scope.ok) return fail(scope.error, scope.status);
+  const storeId = storeIdOf(rawStoreId);
+  if (!storeId) return fail('Toko tidak valid.', 400);
+  const url = new URL(req.url);
+  const bin = normalizeBinCode(url.searchParams.get('bin'));
+  if (!bin || bin.length > 60) return fail('Bin tidak valid.', 400);
+  const day = url.searchParams.get('date') ?? '';
+  if (!isDayKey(day) || day > jakartaTodayKey()) return fail('Tanggal tidak valid.', 400);
+  try {
+    const [store] = await listRoundStores({ areaId: scope.areaId, storeId });
+    if (!store) return fail('Toko tidak ditemukan di area Anda.', 404);
+    // One BC read per store-day (cached), so stepping through a day's bins costs nothing more.
+    const bc = await getBinCheckDayHeaders({ location: store.storeNo, day, force: url.searchParams.get('refresh') === '1' });
+    const data: BinDayResult = { state: bc.state, day, fetchedAt: bc.fetchedAt, ...binDayLines(bc.headers, bin) };
+    return NextResponse.json({ success: true, data }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (err) {
+    console.error('[bin-round] bin result failed', err);
+    return fail('Gagal memuat hasil cek bin.', 500);
   }
 }

@@ -1,26 +1,14 @@
 // scripts/test-audit-stock-opname.ts
-// Pure-logic checks for the Audit "Hasil Cek Bin" report (lib/audit-bin-report.ts) and the Stock Opname rules
-// (lib/audit-stock-opname.ts) — no DB, no BC.
+// Pure-logic checks for the Audit Stock Opname rules (lib/audit-stock-opname.ts), the Super Reward
+// (lib/audit-super-reward.ts) and the store-day Cek Bin detail behind the bin-result modal (lib/bin-check-detail.ts)
+// — no DB, no BC.
 //   npm run test:audit-so
 //
 // Rows are shaped like real BC answers (ppBinContentCheckHeaders + ppBinContentCheckLines, UAT FF001 2026-11-10):
 // statuses "Matched", "_x0020_", "Not_x0020_Scanned", "Misplaced", "Qty_x0020_Lower/Higher_x0020_Than_x0020_Bin".
 
 import assert from 'node:assert/strict';
-import { binDetailTotals, binViews, buildBinDetail, detailSku, lineHighlights } from '../lib/audit-bin-detail';
-
-import {
-  binTotals,
-  formatAccuracy,
-  formatAvg,
-  groupByDay,
-  groupByStore,
-  periodDays,
-  periodProblem,
-  sortStoreGroups,
-  summarizeBinCheckHeaders,
-  type BinReportRow,
-} from '../lib/audit-bin-report';
+import { binDayLines, binDetailTotals, buildBinDetail, detailSku, lineHighlights } from '../lib/bin-check-detail';
 import {
   brandOfStore,
   cleanFindings,
@@ -81,106 +69,6 @@ const header = (bin: string, date: string, location: string, checked: boolean, l
   binCode: bin,
   checked,
   ppBinContentCheckLines: lines,
-});
-
-// ─── Hasil Cek Bin ───────────────────────────────────────────────────────────
-
-console.log('Hasil Cek Bin');
-
-const RANGE = [
-  header('GDM1A1', '2026-11-10', 'FF001', true, [
-    line('GDM1A1', 'A', 'M', 1, 1, 'Matched'),
-    line('GDM1A1', 'A', 'L', 0, 1, 'Not_x0020_Scanned'),
-    line('GDM1A1', 'B', 'S', 1, 2, 'Qty_x0020_Lower_x0020_Than_x0020_Bin'),
-  ]),
-  header('GDM1B1', '2026-11-10', 'FF001', true, [line('GDM1B1', 'C', '', 2, 2, '_x0020_'), line('GDM1B1', 'D', '', 1, 0, 'Misplaced')]),
-  header('GDM9Z9', '2026-11-10', 'FF001', false, [line('GDM9Z9', 'E', '', 0, 5, 'Not_x0020_Scanned')]), // not scanned → ignored
-  header('X1', '2026-11-12', 'ff001', true, [line('X1', 'F', '', 3, 3, 'Matched')]),
-  header('X1', '2026-11-12', 'FO001', true, [line('X1', 'G', '', 0, 1, 'Not_x0020_Found')]),
-  header('X1', '2026-10-30', 'FF001', true, [line('X1', 'H', '', 1, 1, 'Matched')]), // outside the range
-];
-
-const stats = summarizeBinCheckHeaders(RANGE, '2026-11-01', '2026-11-16');
-
-check('one stat per store + day, counted per BIN (one wrong item = wrong bin), out-of-range and unchecked bins dropped', () => {
-  assert.deepEqual(
-    stats.map((s) => `${s.date} ${s.location} bins=${s.bins} ok=${s.correct} wrong=${s.wrong} wrongItems=${s.wrongItems}`),
-    [
-      '2026-11-12 FF001 bins=1 ok=1 wrong=0 wrongItems=0',
-      '2026-11-12 FO001 bins=1 ok=0 wrong=1 wrongItems=1',
-      // GDM1A1 (2 wrong of 3) and GDM1B1 (1 wrong of 2) are both wrong bins; GDM9Z9 was never scanned.
-      '2026-11-10 FF001 bins=2 ok=0 wrong=2 wrongItems=3',
-    ],
-  );
-});
-
-check('a bin is right only when every item is; the same bin in two headers is one bin; an empty scanned bin is right', () => {
-  const s = summarizeBinCheckHeaders(
-    [
-      header('A', '2026-11-11', 'FF001', true, [line('A', 'X', '', 1, 1, 'Matched'), line('A', 'Y', '', 2, 2, '_x0020_')]),
-      header('B', '2026-11-11', 'FF001', true, [line('B', 'X', '', 1, 1, 'Matched')]),
-      header('B', '2026-11-11', 'FF001', true, [line('B', 'Z', '', 0, 1, 'Not_x0020_Found')]),
-      header('C', '2026-11-11', 'FF001', true, []),
-    ],
-    '2026-11-11',
-    '2026-11-11',
-  );
-  assert.deepEqual(s.map((r) => [r.bins, r.correct, r.wrong, r.wrongItems]), [[3, 2, 1, 1]]);
-});
-
-check('totals: averages per store-day with a result, accuracy = right bins ÷ scanned bins', () => {
-  const t = binTotals(stats);
-  assert.equal(t.storeDays, 3);
-  assert.equal(t.days, 2);
-  assert.equal(t.stores, 2);
-  assert.equal(t.bins, 4);
-  assert.equal(t.correct, 1);
-  assert.equal(t.wrong, 3);
-  assert.equal(t.wrongItems, 4);
-  assert.equal(t.avgCorrect, 1 / 3);
-  assert.equal(t.avgWrong, 1);
-  assert.equal(t.accuracy, 25);
-  assert.equal(binTotals([]).accuracy, null);
-  assert.equal(binTotals([]).avgCorrect, null);
-});
-
-check('period: inclusive days, ≤ 31, not in the future', () => {
-  assert.equal(periodDays('2026-11-01', '2026-11-03').join(','), '2026-11-01,2026-11-02,2026-11-03');
-  assert.equal(periodDays('2026-10-01', '2026-10-31').length, 31);
-  assert.equal(periodDays('2026-10-01', '2026-11-01').length, 0);
-  assert.equal(periodProblem('2026-10-01', '2026-10-31', '2026-11-16'), null);
-  assert.match(periodProblem('2026-10-01', '2026-11-01', '2026-11-16') ?? '', /maksimal 31/);
-  assert.match(periodProblem('2026-11-10', '2026-11-01', '2026-11-16') ?? '', /sebelum/);
-  assert.match(periodProblem('2026-11-10', '2026-11-17', '2026-11-16') ?? '', /hari ini/);
-});
-
-const joined: BinReportRow[] = stats.map((s) => ({
-  ...s,
-  storeId: s.location === 'FF001' ? 1 : 2,
-  storeName: s.location,
-  areaId: 1,
-  areaName: 'DKI',
-}));
-const STORES = [
-  { id: 1, storeNo: 'FF001', name: 'FF', areaId: 1, areaName: 'DKI' },
-  { id: 2, storeNo: 'FO001', name: 'FO', areaId: 1, areaName: 'DKI' },
-  { id: 3, storeNo: 'FS020', name: 'FS', areaId: 2, areaName: 'Medan' },
-];
-
-check('per day keeps empty days; per store keeps stores without a check, last', () => {
-  const days = groupByDay(joined, periodDays('2026-11-10', '2026-11-12'));
-  assert.deepEqual(days.map((d) => `${d.date}:${d.rows.length}`), ['2026-11-12:2', '2026-11-11:0', '2026-11-10:1']);
-  const stores = sortStoreGroups(groupByStore(joined, STORES), 'accuracy_asc');
-  assert.deepEqual(stores.map((g) => g.store.storeNo), ['FO001', 'FF001', 'FS020']);
-  assert.equal(stores[2].totals.storeDays, 0);
-});
-
-check('formats', () => {
-  assert.equal(formatAvg(4 / 3), '1,3');
-  assert.equal(formatAvg(2), '2');
-  assert.equal(formatAvg(null), '—');
-  assert.equal(formatAccuracy(100), '100%');
-  assert.equal(formatAccuracy(42.857), '42,9%');
 });
 
 // ─── Stock Opname ────────────────────────────────────────────────────────────
@@ -394,27 +282,25 @@ check('bin detail: every line kept, verdict per line, extra fields become column
   assert.deepEqual(lineHighlights(d.lines[0]), { scanQuantity: false, actualBinCodes: false }, 'a right line marks nothing');
 });
 
-check('bin detail per bin: wrong bins first, wrong items split from right ones, filters by verdict / mistake / search', () => {
+check('one bin of a day (the bin modal): its lines only, wrong first / right after, unscanned headers ignored', () => {
   const h = (bin: string, lines: unknown[], checked = true) => ({ date: '2026-11-10', location: 'FF001', binCode: bin, checked, ppBinContentCheckLines: lines });
-  const d = buildBinDetail([
+  const headers = [
     h('B-02', [line('B-02', 'K', '', 1, 1, 'Matched')]),
-    h('A-01', [line('A-01', 'M', 'S', 1, 1, 'Matched'), line('A-01', 'N', '', 0, 2, 'Not_x0020_Scanned'), line('A-01', 'P', '', 1, 2, 'Qty_x0020_Lower_x0020_Than_x0020_Bin')]),
-    h('C-03', [line('C-03', 'Q', '', 3, 0, 'Misplaced', { actualBinCodes: 'A-01' })]),
+    h('a-01', [line('A-01', 'M', 'S', 1, 1, 'Matched'), line('A-01', 'N', '', 0, 2, 'Not_x0020_Scanned'), line('A-01', 'P', '', 1, 2, 'Qty_x0020_Lower_x0020_Than_x0020_Bin')]),
+    h('A-01', [line('A-01', 'Q', '', 3, 0, 'Misplaced', { actualBinCodes: 'C-03' })]),
     h('Z-99', [line('Z-99', 'R', '', 0, 1, 'Not_x0020_Scanned')], false),
-  ]);
-  const base = { verdict: 'all', reason: null, query: '', withUnscanned: false, sort: 'wrong' } as const;
-  const all = binViews(d, base);
-  assert.deepEqual(all.map((v) => v.bin.binCode), ['A-01', 'C-03', 'B-02'], 'most wrong items first, the unscanned bin hidden');
-  assert.deepEqual(all[0].wrongLines.map((l) => l.itemNo), ['N', 'P']);
-  assert.deepEqual(all[0].rightLines.map((l) => l.itemNo), ['M']);
-  assert.deepEqual(binViews(d, { ...base, sort: 'bc' }).map((v) => v.bin.binCode), ['B-02', 'A-01', 'C-03']);
-  assert.deepEqual(binViews(d, { ...base, verdict: 'right' }).map((v) => v.bin.binCode), ['B-02']);
-  assert.deepEqual(binViews(d, { ...base, withUnscanned: true }).map((v) => v.bin.binCode), ['A-01', 'C-03', 'B-02', 'Z-99'], 'unscanned last');
-  const misplaced = binViews(d, { ...base, reason: 'misplaced' });
-  assert.deepEqual(misplaced.map((v) => [v.bin.binCode, v.wrongLines.length, v.rightLines.length]), [['C-03', 1, 0]]);
-  assert.deepEqual(binViews(d, { ...base, query: 'not scanned' }).map((v) => [v.bin.binCode, v.wrongLines.map((l) => l.itemNo)]), [['A-01', ['N']]]);
-  assert.deepEqual(binViews(d, { ...base, query: 'a-01' }).map((v) => v.bin.binCode), ['A-01', 'C-03'], 'a bin code match keeps the bin; belongs-in A-01 matches too');
-  assert.equal(binViews(d, { ...base, query: 'a-01' })[0].rightLines.length, 1, 'a bin found by its code keeps all its lines');
+  ];
+  const a = binDayLines(headers, ' a-01 ');
+  assert.equal(a.binCode, 'A-01');
+  assert.equal(a.scanned, true);
+  assert.deepEqual(a.wrongLines.map((l) => l.itemNo), ['N', 'P', 'Q'], 'both headers of the bin, case-insensitive, BC order');
+  assert.deepEqual(a.rightLines.map((l) => l.itemNo), ['M']);
+  assert.equal(a.bin?.wrong, 3);
+  const z = binDayLines(headers, 'Z-99');
+  assert.equal(z.scanned, false, 'a header nobody scanned is no scan');
+  assert.deepEqual([z.wrongLines.length, z.rightLines.length], [0, 0]);
+  const none = binDayLines(headers, 'X-1');
+  assert.deepEqual([none.scanned, none.bin], [false, null]);
 });
 
 console.log(`\n${passed} checks passed`);

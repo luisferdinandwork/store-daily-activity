@@ -207,6 +207,32 @@ export const storeStatusHistory = pgTable('store_status_history', {
   storeIdx: index('store_status_history_store_idx').on(t.storeId, t.createdAt),
 }));
 
+// ─── Store storage locations ──────────────────────────────────────────────────
+// Extra geotags for a store's storage (a stock room far from the shop floor,
+// another floor of the mall, a warehouse next door). Used ONLY by Item
+// Receiving (Terima Fisik on the Transfer page): there the employee may stand
+// in the store's own fence OR any of these. Every other task and attendance
+// check-in keeps using stores.latitude/longitude. IT-only, edited in Store
+// Management — rules in lib/store-storage-locations.ts.
+
+export const storeStorageLocations = pgTable('store_storage_locations', {
+  id:              serial('id').primaryKey(),
+  storeId:         integer('store_id').references(() => stores.id, { onDelete: 'cascade' }).notNull(),
+  /** Shown to staff and IT, e.g. "Gudang lantai 3". */
+  name:            text('name').notNull(),
+  latitude:        decimal('latitude',          { precision: 10, scale: 7 }).notNull(),
+  longitude:       decimal('longitude',         { precision: 10, scale: 7 }).notNull(),
+  geofenceRadiusM: decimal('geofence_radius_m', { precision:  8, scale: 2 }).default('100').notNull(),
+  /** IT user who last saved it (plain id — no FK, so deleting that user never blocks). */
+  updatedBy:       text('updated_by'),
+  createdAt:       timestamp('created_at').defaultNow().notNull(),
+  updatedAt:       timestamp('updated_at').defaultNow().notNull(),
+}, (t) => ({
+  storeIdx: index('store_storage_locations_store_idx').on(t.storeId),
+}));
+
+export type StoreStorageLocation = typeof storeStorageLocations.$inferSelect;
+
 // ─── User Store / Role Assignment History ─────────────────────────────────────
 
 export const userStoreAssignments = pgTable('user_store_assignments', {

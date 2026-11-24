@@ -4,15 +4,19 @@
 // wrong is NOT stored here: the staff app and the Ops task detail read it live from
 // Business Central (lib/bc/bin-content-check.ts → "Hasil scan BC"). This file only
 // keeps the task's lifecycle: created lazily when an employee opens it, and marked
-// done the moment they open it (completeCekBin — no submit button, nothing to fill
-// in) behind the check-in / geofence gate.
+// done (completeCekBin — no submit button, nothing to fill in) once every bin of the
+// day's list has at least one check result from BC, behind the check-in / geofence gate.
 import type { GeoPoint } from '@/lib/geo';
 import { assertInGeofence } from '@/lib/db/utils/geofence';
 import { db } from '@/lib/db';
 import { taskAttendanceProblem } from '@/lib/db/utils/task-attendance-gate';
 import { taskShiftIdFor } from '@/lib/db/utils/shift-lookup';
 import { and, eq, gte, inArray, lte } from 'drizzle-orm';
-import { cekBinTasks, type CekBinTask } from '@/lib/db/schema';
+import { areas, cekBinTasks, stores, type CekBinTask } from '@/lib/db/schema';
+import { jakartaDateKey } from '@/lib/day-bucket';
+import { getBinCheckResult } from '@/lib/bc/bin-content-check';
+import { getEmployeeBinRound } from '@/lib/db/utils/bin-round';
+import { binsWithoutResult, scannedBinCodes } from '@/lib/bin-round';
 
 export type TaskResult<T = void> =
   | { success: true; data: T }
@@ -117,6 +121,35 @@ export async function getOrCreateCekBinForSchedule(
   }
 }
 
+/**
+ * Has every bin been checked? Null = yes (or there is nothing to scan); otherwise the reason, in Indonesian.
+ * The task is done when EVERY bin of the day's list (monthly bin round) has at least one check result from BC
+ * (`binHasResult` in lib/bin-round.ts: the month data judged it, or BC's result of the day lists it). Judged here,
+ * never from what the page says. A store with nothing to hand out (no bins in BC, the bin list unreadable, every
+ * bin of the month already checked) is not held back — only a bin list that is still being read first waits.
+ */
+async function scanProblem(storeId: number, day: string): Promise<string | null> {
+  const [store] = await db
+    .select({ id: stores.id, storeNo: stores.storeNo, name: stores.name, areaId: stores.areaId, areaName: areas.name })
+    .from(stores)
+    .leftJoin(areas, eq(areas.id, stores.areaId))
+    .where(eq(stores.id, storeId))
+    .limit(1);
+  if (!store) return 'Toko tidak ditemukan.';
+
+  const round = await getEmployeeBinRound({ ...store, areaName: store.areaName ?? null }, day);
+  if (round.state === 'preparing') return 'Daftar bin toko masih disiapkan dari BC. Coba lagi sebentar lagi.';
+  if (!round.list || round.list.bins.length === 0) return null;
+
+  // BC's result of the day is fresher than the month data; if it is down the month data alone decides.
+  const result = await getBinCheckResult({ location: store.storeNo, day });
+  const scannedToday = result.state === 'ok' ? scannedBinCodes(result.bins) : new Set<string>();
+
+  const left = binsWithoutResult(round.list.bins, scannedToday);
+  if (left.length === 0) return null;
+  return `Belum selesai: ${left.length} dari ${round.list.bins.length} bin belum punya hasil cek (${left.slice(0, 3).map((b) => b.binCode).join(', ')}${left.length > 3 ? ', …' : ''}).`;
+}
+
 /** Statuses that are already past "open": a repeat call just hands the task back. */
 const FINISHED_STATUSES = new Set<string>(['completed', 'verified', 'rejected']);
 
@@ -124,9 +157,9 @@ const FINISHED_STATUSES = new Set<string>(['completed', 'verified', 'rejected'])
 const OPEN_STATUSES = ['not_started', 'in_progress', 'pending'] as const;
 
 /**
- * Marks the day's Cek Bin done — called when an employee OPENS the task (there is no
- * submit step: the scan itself happens in Business Central and the page only shows
- * the result). Behind the same check-in + geofence gate as every task. Idempotent:
+ * Marks the day's Cek Bin done — called by the page once every bin of the day's list has a check result (there is
+ * no submit step: the scan itself happens in Business Central; `scanProblem` re-checks it there). Behind the same
+ * check-in + geofence gate as every task. Idempotent:
  * a task that is already completed / verified / rejected is returned untouched and
  * without the gate, so re-opening it (or two colleagues opening it at once) is safe
  * and never rewinds a status or overwrites who finished it.
@@ -140,6 +173,9 @@ export async function completeCekBin(input: CompleteCekBinInput): Promise<TaskRe
 
     const gateErr = await assertCanProgressTask(input.scheduleId, input.storeId, input.geo, input.skipGeo);
     if (gateErr) return { success: false, error: gateErr };
+
+    const scanErr = await scanProblem(input.storeId, jakartaDateKey(now));
+    if (scanErr) return { success: false, error: scanErr };
 
     const values = {
       scheduleId: input.scheduleId,

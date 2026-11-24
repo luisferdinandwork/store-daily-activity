@@ -252,15 +252,21 @@ export function AccessBanner({
 
   // Geo-only states — only meaningful when requireGeo is true.
   if (requireGeo && accessStatus.status === 'outside_geofence') {
+    // Item Receiving also counts the store's storage locations (storageCount > 0).
+    const storageCount = accessStatus.storageCount ?? 0;
     return (
       <Notice
         tone="warning"
         icon={NavigationOff}
-        title="Di luar area toko"
+        title={storageCount > 0 ? 'Di luar area toko & storage' : 'Di luar area toko'}
         action={{ label: 'Perbarui', onClick: onRefreshGeo, icon: RefreshCw }}
       >
-        Kamu terdeteksi {accessStatus.distanceM}m dari toko (batas {accessStatus.radiusM}m)
+        Kamu terdeteksi {accessStatus.distanceM}m dari {accessStatus.place ?? 'toko'}
+        {storageCount > 0 && ', titik terdekat'} (batas {accessStatus.radiusM}m)
         {accessStatus.accuracyM != null && <> · akurasi GPS ±{accessStatus.accuracyM}m</>}.
+        {storageCount > 0 && (
+          <> Receiving bisa dikonfirmasi di toko atau di {storageCount === 1 ? 'lokasi storage' : `salah satu dari ${storageCount} lokasi storage`} toko ini.</>
+        )}
         {isPoorAccuracy(accessStatus.accuracyM) && <> Sinyal GPS lemah — lokasi bisa meleset. {WEAK_GPS_TIP} Lalu tekan Perbarui.</>}
       </Notice>
     );
@@ -283,7 +289,7 @@ export function AccessBanner({
   return (
     <Notice tone="success" icon={Navigation}>
       {requireGeo && geo
-        ? <>Lokasi terdeteksi · kamu di area toko{geo.accuracy != null && <> · akurasi GPS ±{Math.round(geo.accuracy)}m</>}</>
+        ? <>Lokasi terdeteksi · kamu di area {accessStatus.status === 'ok' && accessStatus.place ? `storage ${accessStatus.place}` : 'toko'}{geo.accuracy != null && <> · akurasi GPS ±{Math.round(geo.accuracy)}m</>}</>
         : 'Sudah absen masuk · siap mengerjakan task'}
     </Notice>
   );

@@ -1,4 +1,4 @@
-// app/audit/bin-progress/[storeId]/page.tsx — Audit "Progres Cek Bin" of one store: right / wrong / not-checked bins.
+// app/audit/bin-progress/[storeId]/page.tsx — Audit "Progres Cek Bin" of one store: every bin of the month (right / wrong / not checked) or day by day (`?view=harian`).
 import { notFound } from 'next/navigation';
 
 import BinProgressDetail from '@/components/bin-check/BinProgressDetail';
@@ -10,10 +10,18 @@ export default async function AuditBinProgressStorePage({
   searchParams,
 }: {
   params: Promise<{ storeId: string }>;
-  searchParams: Promise<{ month?: string }>;
+  searchParams: Promise<{ month?: string; view?: string }>;
 }) {
-  const [{ storeId }, { month }] = await Promise.all([params, searchParams]);
+  const [{ storeId }, { month, view }] = await Promise.all([params, searchParams]);
   const id = Number(storeId);
   if (!Number.isInteger(id) || id <= 0) notFound();
-  return <BinProgressDetail panel="audit" storeId={id} initialMonth={isYearMonth(month) ? month : undefined} tabs={<SoTabs />} />;
+  return (
+    <BinProgressDetail
+      panel="audit"
+      storeId={id}
+      initialMonth={isYearMonth(month) ? month : undefined}
+      initialView={view === 'harian' ? 'daily' : 'bins'}
+      tabs={<SoTabs />}
+    />
+  );
 }

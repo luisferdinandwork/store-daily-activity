@@ -1,22 +1,24 @@
 'use client';
 // components/bin-check/BinProgressDetail.tsx
 //
-// "Progres Cek Bin" of ONE store for one month (lib/bin-round.ts): the month's figures, today's 20-bin list, and
-// every bin of the month as a list — Salah / Benar / Belum dicek (chips + search). A wrong bin opens to the item
-// lines BC judged wrong on its first check (saved with the month, so it reads the same after BC has moved on).
-//   Ops    /ops/bin-check/[storeId]       → /api/ops/bin-check/[storeId]
-//   Audit  /audit/bin-progress/[storeId]  → /api/audit/bin-progress/[storeId] (+ a link to the day's BC detail)
+// "Progres Cek Bin" of ONE store for one month (lib/bin-round.ts): the month's figures, then two tabs —
+//   Semua bin   every bin of the month as a list — Salah / Benar / Belum dicek (chips + search);
+//   Harian      the month day by day: each day's list of 20 bins, right (green) vs with a mistake (yellow)
+//               (BinDailyView, `?view=harian`).
+// A checked bin — a row of the list or a tile of a day — opens its check result in a modal (BinResultModal: every
+// item line BC judged, wrong ones first; ‹ › through the list it came from).
+//   Ops    /ops/bin-check/[storeId]       → /api/ops/bin-check/[storeId]       (+ /result for the modal)
+//   Audit  /audit/bin-progress/[storeId]  → /api/audit/bin-progress/[storeId]  (+ /result for the modal)
 // "Ambil ulang daftar bin" asks BC for the store's bin list again (in the background).
 
 import Link from 'next/link';
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, CircleDashed, DownloadCloud, ExternalLink, RefreshCw, ScanLine } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CalendarDays, ChevronRight, DownloadCloud, List, RefreshCw, ScanLine } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { TONES } from '@/lib/status-theme';
-import { BIN_CHECK_REASON_META, skuToken } from '@/lib/bin-check';
 import PanelPageHeader from '@/components/shared/PanelPageHeader';
 import { OpsChipTabs, OpsSearchInput } from '@/components/ops/layout/OpsToolbar';
 import {
@@ -46,10 +48,14 @@ import {
   StatusChip,
   accuracyTone,
   currentYearMonth,
+  storePageHref,
   useRoundFeed,
   withMonth,
   type RoundPanel,
+  type StoreView,
 } from './shared';
+import BinDailyView from './BinDailyView';
+import BinResultModal, { type BinModalItem } from './BinResultModal';
 
 type Filter = 'wrong' | 'correct' | 'pending' | 'all';
 const PAGE = 100;
@@ -58,29 +64,41 @@ export interface BinProgressDetailProps {
   panel: RoundPanel;
   storeId: number;
   initialMonth?: string;
+  initialView?: StoreView;
   tabs?: ReactNode;
 }
 
-export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }: BinProgressDetailProps) {
+const VIEWS: { key: StoreView; label: string; icon: typeof List }[] = [
+  { key: 'bins', label: 'Semua bin', icon: List },
+  { key: 'daily', label: 'Harian', icon: CalendarDays },
+];
+
+export default function BinProgressDetail({ panel, storeId, initialMonth, initialView, tabs }: BinProgressDetailProps) {
   const router = useRouter();
   const routes = PANEL_ROUTES[panel];
   const apiBase = routes.api;
   const scope = routes.scope;
   const backHref = (ym: string) => withMonth(routes.page, ym);
-  const selfHref = (ym: string) => withMonth(`${routes.page}/${storeId}`, ym);
-  const dayHref = routes.dayHref ? (date: string) => routes.dayHref!(storeId, date) : undefined;
+  const selfHref = (ym: string, v: StoreView) => storePageHref(`${routes.page}/${storeId}`, ym, v);
   const [month, setMonth] = useState(initialMonth ?? currentYearMonth());
+  const [view, setView] = useState<StoreView>(initialView ?? 'bins');
+  const [modal, setModal] = useState<{ items: BinModalItem[]; index: number; context?: string } | null>(null);
   const { data, error, loading, reload } = useRoundFeed<Detail>(`${apiBase}/${storeId}?month=${month}`);
   const [filter, setFilter] = useState<Filter | null>(null);
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(PAGE);
-  const [open, setOpen] = useState<Set<string>>(new Set());
   const [syncing, setSyncing] = useState(false);
 
   const changeMonth = (ym: string) => {
     setMonth(ym);
     setLimit(PAGE);
-    router.replace(selfHref(ym), { scroll: false });
+    setModal(null);
+    router.replace(selfHref(ym, view), { scroll: false });
+  };
+
+  const changeView = (v: StoreView) => {
+    setView(v);
+    router.replace(selfHref(month, v), { scroll: false });
   };
 
   const bins = useMemo(() => data?.bins ?? [], [data]);
@@ -127,13 +145,14 @@ export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }
     }
   };
 
-  const toggle = (code: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(code)) next.delete(code);
-      else next.add(code);
-      return next;
-    });
+  // A row of the list opens its result; ‹ › step through the checked bins of the list as filtered + sorted.
+  const openFromList = (code: string) => {
+    const checked = shown.filter((b) => b.status !== 'pending');
+    const index = checked.findIndex((b) => b.binCode === code);
+    if (index < 0) return;
+    const filterLabel = { wrong: 'Salah', correct: 'Benar', pending: 'Belum dicek', all: 'Semua' }[active];
+    setModal({ items: checked.map((b) => ({ binCode: b.binCode, bin: b })), index, context: `Semua bin · ${filterLabel}` });
+  };
 
   const title = data ? `${data.store.storeNo} · ${data.store.name}` : 'Progres Cek Bin';
 
@@ -222,44 +241,33 @@ export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }
                   <KpiTile label="Akurasi" value={formatPct(accuracyPct(s))} tone={accuracyTone(accuracyPct(s))} hint="bin benar ÷ bin dicek" />
                 </div>
 
-                {isCurrent && (
-                  <Panel
-                    title="Bin hari ini"
-                    meta={data.todayList ? `${data.todayList.checked}/${data.todayList.bins.length} sudah di-scan · ${shortDay(data.today)}` : shortDay(data.today)}
-                  >
-                    {data.todayList && data.todayList.bins.length ? (
-                      <ol className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 xl:grid-cols-5 sm:px-5">
-                        {data.todayList.bins.map((b) => (
-                          <li
-                            key={b.binCode}
-                            className={cn(
-                              'flex items-center gap-2 rounded-xl border px-2.5 py-2',
-                              b.status === 'pending' ? 'border-slate-200 bg-white' : `${TONES[STATUS_LOOK[b.status].tone].border} ${TONES[STATUS_LOOK[b.status].tone].tint}`,
-                            )}
-                          >
-                            <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold tabular-nums text-slate-500">
-                              {b.position}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="break-all font-mono text-xs font-bold text-slate-900">{b.binCode}</p>
-                              <p className={cn('text-[10px] font-semibold', TONES[STATUS_LOOK[b.status].tone].text)}>
-                                {b.status === 'pending' ? 'Belum di-scan' : b.status === 'wrong' ? `Salah · ${b.wrongCount} item` : 'Benar'}
-                              </p>
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    ) : (
-                      <p className="flex items-center gap-2 px-4 py-4 text-sm text-slate-500 sm:px-5">
-                        <CircleDashed className="h-4 w-4" />
-                        {pendingBins(s) === 0
-                          ? 'Semua bin bulan ini sudah dicek.'
-                          : 'Daftar hari ini belum dibuat — dibuat saat staf membuka task Cek BIN hari ini.'}
-                      </p>
-                    )}
-                  </Panel>
-                )}
+                <div role="tablist" aria-label="Tampilan" className="flex w-full rounded-xl bg-slate-200/60 p-1 sm:inline-flex sm:w-auto">
+                  {VIEWS.map(({ key, label, icon: Icon }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={view === key}
+                      onClick={() => changeView(key)}
+                      className={cn(
+                        'flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-bold transition sm:flex-none',
+                        view === key ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500 hover:text-slate-700',
+                      )}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                      {key === 'daily' && data.todayList && isCurrent && (
+                        <span className="rounded-full bg-slate-100 px-1.5 text-[10px] font-black tabular-nums text-slate-500" title="Bin hari ini yang sudah di-scan">
+                          {data.todayList.checked}/{data.todayList.bins.length}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
 
+                {view === 'daily' ? (
+                  <BinDailyView detail={data} onOpenBin={(items, index, context) => setModal({ items, index, context })} />
+                ) : (
                 <Panel title="Semua bin bulan ini" meta={`${counts.all.toLocaleString('id-ID')} bin`}>
                   <div className="space-y-2 border-b border-slate-100 px-4 py-3 sm:px-5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -282,7 +290,7 @@ export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }
                   {shown.length === 0 ? (
                     <p className="px-5 py-8 text-center text-sm text-slate-500">Tidak ada bin di sini.</p>
                   ) : (
-                    <BinTable bins={shown.slice(0, limit)} open={open} onToggle={toggle} dayHref={dayHref} />
+                    <BinTable bins={shown.slice(0, limit)} onOpen={openFromList} />
                   )}
                   {shown.length > limit && (
                     <div className="border-t border-slate-100 px-5 py-3 text-center">
@@ -292,8 +300,18 @@ export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }
                     </div>
                   )}
                 </Panel>
+                )}
               </>
             )}
+
+            <BinResultModal
+              apiBase={`${apiBase}/${storeId}`}
+              storeLabel={`${data.store.storeNo} · ${data.store.name}`}
+              items={modal?.items ?? []}
+              index={modal ? modal.index : null}
+              onIndexChange={(index) => setModal((m) => (m && index != null ? { ...m, index } : null))}
+              context={modal?.context}
+            />
           </>
         )}
 
@@ -306,17 +324,7 @@ export default function BinProgressDetail({ panel, storeId, initialMonth, tabs }
 const TH = 'px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wide text-slate-400';
 const TD = 'px-3 py-2.5 align-top';
 
-function BinTable({
-  bins,
-  open,
-  onToggle,
-  dayHref,
-}: {
-  bins: BinProgressBin[];
-  open: Set<string>;
-  onToggle: (code: string) => void;
-  dayHref?: (date: string) => string;
-}) {
+function BinTable({ bins, onOpen }: { bins: BinProgressBin[]; onOpen: (code: string) => void }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[720px] text-sm">
@@ -333,108 +341,68 @@ function BinTable({
         </thead>
         <tbody className="divide-y divide-slate-100">
           {bins.map((b) => {
-            const expandable = b.status === 'wrong' && b.wrongLines.length > 0;
-            const isOpen = expandable && open.has(b.binCode);
+            // A checked bin (right or wrong) opens its check result.
+            const clickable = b.status !== 'pending';
             const fixed = isFixed(b);
+            const open = () => onOpen(b.binCode);
             return (
-              <Fragment key={b.binCode}>
-                <tr className={cn(expandable && 'cursor-pointer hover:bg-slate-50', isOpen && 'bg-slate-50')} onClick={expandable ? () => onToggle(b.binCode) : undefined}>
-                  <td className={cn(TD, 'pl-5')}>
-                    <div className="flex items-center gap-1.5">
-                      {expandable ? (
-                        isOpen ? <ChevronDown className="h-3.5 w-3.5 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                      ) : (
-                        <span className="w-3.5" />
-                      )}
-                      <span className="font-mono text-xs font-bold text-slate-900">{b.binCode}</span>
-                      {!b.inBc && <span className="text-[10px] font-semibold text-slate-400">(tidak ada lagi di BC)</span>}
-                    </div>
-                  </td>
-                  <td className={TD}>
-                    <StatusChip status={b.status} />
-                  </td>
-                  <td className={cn(TD, 'whitespace-nowrap text-xs text-slate-600')}>
-                    {b.firstCheckedOn ? (
-                      <>
-                        {shortDay(b.firstCheckedOn)}
-                        {b.checkDays > 1 && <span className="text-slate-400"> · {b.checkDays}× scan</span>}
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                  <td className={cn(TD, 'whitespace-nowrap text-xs')}>
-                    {b.lastResult && b.lastCheckedOn && b.lastCheckedOn !== b.firstCheckedOn ? (
-                      <span className={cn('font-semibold', TONES[STATUS_LOOK[b.lastResult].tone].text)}>
-                        {fixed ? 'Sudah diperbaiki' : STATUS_LOOK[b.lastResult].label} · {shortDay(b.lastCheckedOn)}
-                      </span>
-                    ) : (
-                      <span className="text-slate-300">—</span>
-                    )}
-                  </td>
-                  <td className={cn(TD, 'text-right font-bold tabular-nums', b.firstWrongCount ? TONES.danger.strong : 'text-slate-300')}>
-                    {b.status === 'wrong' ? b.firstWrongCount.toLocaleString('id-ID') : '—'}
-                  </td>
-                  <td className={cn(TD, 'whitespace-nowrap text-xs text-slate-600')}>
-                    {b.timesAssigned ? `${b.timesAssigned}× · terakhir ${shortDay(b.lastAssignedOn)}` : <span className="text-slate-300">belum</span>}
-                  </td>
-                  <td className={cn(TD, 'pr-5 text-right text-xs tabular-nums text-slate-500')}>
-                    {b.itemLines != null ? `${b.itemLines.toLocaleString('id-ID')} item · ${(b.quantity ?? 0).toLocaleString('id-ID')} qty` : '—'}
-                  </td>
-                </tr>
-                {isOpen && (
-                  <tr className="bg-slate-50/60">
-                    <td colSpan={7} className="px-5 pb-4 pt-1">
-                      <WrongLines bin={b} dayHref={dayHref} />
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
+              <tr
+                key={b.binCode}
+                className={cn(clickable && 'cursor-pointer hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none')}
+                onClick={clickable ? open : undefined}
+                onKeyDown={
+                  clickable
+                    ? (e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        e.preventDefault();
+                        open();
+                      }
+                    : undefined
+                }
+                tabIndex={clickable ? 0 : undefined}
+                aria-label={clickable ? `Hasil cek bin ${b.binCode}` : undefined}
+              >
+                <td className={cn(TD, 'pl-5')}>
+                  <div className="flex items-center gap-1.5">
+                    {clickable ? <ChevronRight className="h-3.5 w-3.5 text-slate-400" /> : <span className="w-3.5" />}
+                    <span className="font-mono text-xs font-bold text-slate-900">{b.binCode}</span>
+                    {!b.inBc && <span className="text-[10px] font-semibold text-slate-400">(tidak ada lagi di BC)</span>}
+                  </div>
+                </td>
+                <td className={TD}>
+                  <StatusChip status={b.status} />
+                </td>
+                <td className={cn(TD, 'whitespace-nowrap text-xs text-slate-600')}>
+                  {b.firstCheckedOn ? (
+                    <>
+                      {shortDay(b.firstCheckedOn)}
+                      {b.checkDays > 1 && <span className="text-slate-400"> · {b.checkDays}× scan</span>}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className={cn(TD, 'whitespace-nowrap text-xs')}>
+                  {b.lastResult && b.lastCheckedOn && b.lastCheckedOn !== b.firstCheckedOn ? (
+                    <span className={cn('font-semibold', TONES[STATUS_LOOK[b.lastResult].tone].text)}>
+                      {fixed ? 'Sudah diperbaiki' : STATUS_LOOK[b.lastResult].label} · {shortDay(b.lastCheckedOn)}
+                    </span>
+                  ) : (
+                    <span className="text-slate-300">—</span>
+                  )}
+                </td>
+                <td className={cn(TD, 'text-right font-bold tabular-nums', b.firstWrongCount ? TONES.danger.strong : 'text-slate-300')}>
+                  {b.status === 'wrong' ? b.firstWrongCount.toLocaleString('id-ID') : '—'}
+                </td>
+                <td className={cn(TD, 'whitespace-nowrap text-xs text-slate-600')}>
+                  {b.timesAssigned ? `${b.timesAssigned}× · terakhir ${shortDay(b.lastAssignedOn)}` : <span className="text-slate-300">belum</span>}
+                </td>
+                <td className={cn(TD, 'pr-5 text-right text-xs tabular-nums text-slate-500')}>
+                  {b.itemLines != null ? `${b.itemLines.toLocaleString('id-ID')} item · ${(b.quantity ?? 0).toLocaleString('id-ID')} qty` : '—'}
+                </td>
+              </tr>
             );
           })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function WrongLines({ bin, dayHref }: { bin: BinProgressBin; dayHref?: (date: string) => string }) {
-  const qty = (n: number | null) => (n == null ? '–' : n.toLocaleString('id-ID'));
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs text-slate-500">
-        <span>
-          Barang salah saat cek pertama ({shortDay(bin.firstCheckedOn)}){bin.firstWrongCount > bin.wrongLines.length ? ` · ${bin.wrongLines.length} dari ${bin.firstWrongCount} ditampilkan` : ''}
-        </span>
-        {dayHref && bin.firstCheckedOn && (
-          <Link href={dayHref(bin.firstCheckedOn)} className="ml-auto inline-flex items-center gap-1 font-bold text-indigo-600 hover:text-indigo-800" onClick={(e) => e.stopPropagation()}>
-            Detail scan BC <ExternalLink className="h-3 w-3" />
-          </Link>
-        )}
-      </div>
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-            <th className="px-3 py-1.5 text-left">SKU</th>
-            <th className="px-3 py-1.5 text-left">Status BC</th>
-            <th className="px-3 py-1.5 text-right">Qty scan</th>
-            <th className="px-3 py-1.5 text-right">Qty bin</th>
-            <th className="px-3 py-1.5 text-left">Actual bin</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {bin.wrongLines.map((l, i) => (
-            <tr key={`${l.itemNo}-${l.variantCode}-${l.reason}-${i}`}>
-              <td className="px-3 py-1.5 font-semibold text-slate-800 [overflow-wrap:anywhere]">{skuToken(l.itemNo, l.variantCode) || '—'}</td>
-              <td className="px-3 py-1.5 text-slate-600">
-                {BIN_CHECK_REASON_META[l.reason].label}
-                {l.reason === 'unknown' && l.statusText ? ` (${l.statusText})` : ''}
-              </td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{qty(l.scanQuantity)}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{qty(l.binQuantity)}</td>
-              <td className="px-3 py-1.5 font-mono text-[11px] text-slate-600">{l.actualBinCodes.length ? l.actualBinCodes.join(', ') : '–'}</td>
-            </tr>
-          ))}
         </tbody>
       </table>
     </div>

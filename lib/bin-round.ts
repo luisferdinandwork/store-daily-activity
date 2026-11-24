@@ -10,7 +10,7 @@
 //     up yet first, then the ones that came up before but were not scanned (least offered first);
 //   • then put in bin-code order ("GDM1A1, GDM1A2, … GDM2B4") so the store can walk them in one go.
 // A bin counts as checked as soon as BC has a scan of it this month (assigned or not). Its result is the FIRST
-// day it was checked (a bin is wrong when one of its item lines is wrong — the same rule as Hasil Cek Bin);
+// day it was checked (a bin is wrong when one of its item lines is wrong — judgeStatus in lib/bin-check.ts);
 // a later scan is kept as "last result", so a bin found wrong and scanned right later counts as fixed
 // ("diperbaiki") — it still counts as wrong in the accuracy.
 //
@@ -18,7 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { addDaysKey, daysInMonthKey, isDayKey } from '@/lib/day-bucket';
-import { decodeODataText, isBcBinCheckHeader, judgeStatus, type BcBinCheckLine, type BinCheckReason } from '@/lib/bin-check';
+import { decodeODataText, isBcBinCheckHeader, judgeStatus, type BcBinCheckLine, type BinCheckBinTotals, type BinCheckReason } from '@/lib/bin-check';
 
 /** Bins handed to a store per day. */
 export const DAILY_BIN_COUNT = 20;
@@ -393,6 +393,28 @@ export function dailyCounts(bins: readonly DailyBinEntry[]): Pick<DailyBinList, 
   return { checked: correct + wrong, correct, wrong };
 }
 
+// ─── The day's task: every bin has a check result ────────────────────────────
+
+/**
+ * The Cek Bin task is done once EVERY bin of the day's list has at least one check result from BC (2026-11-24, by
+ * request — it used to be done the moment the task was opened). A bin has a result when the month's data already
+ * judged it (`status` ≠ pending) or BC's result of the day lists a check of it (`scannedToday`, the BC totals —
+ * fresher than the month sync, which is read at most once a minute).
+ */
+export function binHasResult(bin: Pick<DailyBinEntry, 'status'>, scannedToday: boolean): boolean {
+  return bin.status !== 'pending' || scannedToday;
+}
+
+/** Upper-case codes of the bins BC has a check of in a day's result. */
+export function scannedBinCodes(bins: readonly BinCheckBinTotals[]): Set<string> {
+  return new Set(bins.map((b) => normalizeBinCode(b.binCode)));
+}
+
+/** The day's bins that still have no check result, in list order. */
+export function binsWithoutResult(bins: readonly DailyBinEntry[], scannedToday: ReadonlySet<string>): DailyBinEntry[] {
+  return bins.filter((b) => !binHasResult(b, scannedToday.has(normalizeBinCode(b.binCode))));
+}
+
 /** One store's month on the overview. */
 export interface BinProgressStoreRow {
   storeId: number;
@@ -450,6 +472,12 @@ export interface BinProgressBin {
   quantity: number | null;
 }
 
+/** One day's list of the round: the bins handed out, in list order. */
+export interface BinRoundDayList {
+  day: string;
+  binCodes: string[];
+}
+
 export interface BinProgressDetail {
   store: { id: number; storeNo: string; name: string; areaName: string | null };
   yearMonth: string;
@@ -458,6 +486,8 @@ export interface BinProgressDetail {
   binList: BinListSync;
   resultsState: BcFeedState | null;
   bins: BinProgressBin[];
+  /** Every day list of the month (oldest first) — the "Harian" tab, via buildBinDays(). */
+  dailyLists: BinRoundDayList[];
   /** Today's list (current month), null when nobody opened the task yet today. */
   todayList: DailyBinList | null;
   finalizedAt: string | null;
@@ -476,4 +506,102 @@ export interface EmployeeBinRound {
   resultsState: BcFeedState | null;
   /** Every bin of the month is checked: nothing left to hand out. */
   allChecked: boolean;
+}
+
+// ─── Day by day (the "Harian" tab of a store) ────────────────────────────────
+
+/** A bin on a day: right / found a mistake / not scanned that day. */
+export type DayTileState = 'correct' | 'wrong' | 'not_scanned';
+
+export interface BinDayTile {
+  binCode: string;
+  /** 1-based place on the day's list; null = scanned that day without being on any list. */
+  position: number | null;
+  state: DayTileState;
+  /** The bin's first check this month (its result) — may be another day; null = never scanned. */
+  checkedOn: string | null;
+  /** Wrong item lines on that check (0 unless `state` is wrong). */
+  wrongCount: number;
+}
+
+export interface BinDayView {
+  day: string;
+  hasList: boolean;
+  /** The day's list, in list (walking) order. */
+  listed: BinDayTile[];
+  /** Bins first checked this day that no list up to this day had (the staff scanned more than the list). */
+  extra: BinDayTile[];
+  /** Over the listed bins credited to this day + the extra ones. */
+  correct: number;
+  wrong: number;
+  /** Listed bins without a scan that counts for this day. */
+  notScanned: number;
+  /** correct ÷ (correct + wrong), 0–100; null without a scan. */
+  accuracy: number | null;
+}
+
+type DayBin = Pick<BinProgressBin, 'binCode' | 'status' | 'firstCheckedOn' | 'firstWrongCount'>;
+
+/**
+ * The month day by day, NEWEST first (days 1 … today, empty days included — the page folds them). Every checked bin
+ * counts on exactly ONE day, so the days add up to the month: the latest list it was on up to its first check (it
+ * answered that list — normally the same day), else its first check day as an extra. A listed bin whose scan counts
+ * on another day (scanned before it came back on a later list, or never) is `not_scanned` on this one.
+ */
+export function buildBinDays(input: { yearMonth: string; today: string; bins: readonly DayBin[]; dailyLists: readonly BinRoundDayList[] }): BinDayView[] {
+  const bounds = monthBounds(input.yearMonth, input.today);
+  if (!bounds) return [];
+  const byCode = new Map(input.bins.map((b) => [normalizeBinCode(b.binCode), b]));
+
+  const lists = new Map<string, string[]>();
+  const listedOn = new Map<string, string[]>();
+  for (const l of [...input.dailyLists].sort((a, b) => a.day.localeCompare(b.day))) {
+    if (l.day < bounds.from || l.day > bounds.to) continue;
+    const codes = [...new Set(l.binCodes.map(normalizeBinCode).filter(Boolean))];
+    lists.set(l.day, codes);
+    for (const c of codes) listedOn.set(c, [...(listedOn.get(c) ?? []), l.day]);
+  }
+
+  // The one day each checked bin counts on.
+  const creditOn = new Map<string, string>();
+  const extraByDay = new Map<string, string[]>();
+  for (const [code, b] of byCode) {
+    const checked = b.firstCheckedOn;
+    if (b.status === 'pending' || !checked || checked < bounds.from || checked > bounds.to) continue;
+    const answered = (listedOn.get(code) ?? []).filter((d) => d <= checked).pop();
+    if (answered) creditOn.set(code, answered);
+    else extraByDay.set(checked, [...(extraByDay.get(checked) ?? []), code]);
+  }
+
+  const tile = (code: string, position: number | null, counts: boolean): BinDayTile => {
+    const b = byCode.get(code);
+    const state: DayTileState = counts && b && b.status !== 'pending' ? b.status : 'not_scanned';
+    return { binCode: code, position, state, checkedOn: b?.firstCheckedOn ?? null, wrongCount: state === 'wrong' ? (b?.firstWrongCount ?? 0) : 0 };
+  };
+
+  const out: BinDayView[] = [];
+  for (let day = bounds.to; day >= bounds.from; day = addDaysKey(day, -1)) {
+    const codes = lists.get(day);
+    const listed = (codes ?? []).map((c, i) => tile(c, i + 1, creditOn.get(c) === day));
+    const extra = (extraByDay.get(day) ?? []).sort(compareBinCodes).map((c) => tile(c, null, true));
+    const all = [...listed, ...extra];
+    const correct = all.filter((t) => t.state === 'correct').length;
+    const wrong = all.filter((t) => t.state === 'wrong').length;
+    out.push({
+      day,
+      hasList: !!codes,
+      listed,
+      extra,
+      correct,
+      wrong,
+      notScanned: listed.filter((t) => t.state === 'not_scanned').length,
+      accuracy: accuracyPct({ correctBins: correct, wrongBins: wrong }),
+    });
+  }
+  return out;
+}
+
+/** A day with nothing to show (no list, no scan). */
+export function isEmptyDay(d: Pick<BinDayView, 'hasList' | 'extra'>): boolean {
+  return !d.hasList && d.extra.length === 0;
 }

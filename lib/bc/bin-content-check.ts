@@ -135,6 +135,7 @@ function empty(state: BinCheckResult['state'], location: string, day: string): B
     day,
     location,
     issues: [],
+    bins: [],
     checkedBins: 0,
     okItems: 0,
     quantitiesAvailable: true,

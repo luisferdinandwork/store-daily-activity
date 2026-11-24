@@ -11,6 +11,8 @@
 //   lat         (optional) — float, employee's current latitude
 //   lng         (optional) — float, employee's current longitude
 //   acc         (optional) — float, reported GPS accuracy in metres
+//   taskType    (optional) — IT's location setting for that task; `item_dropping`
+//               (Item Receiving) also accepts the store's storage locations
 //
 // Response: TaskAccessStatus JSON
 //   { status: 'ok' }
@@ -74,7 +76,9 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, status: 'validation_unavailable', error: 'Jadwal bukan milik kamu.' }, { status: 403 });
     }
     const requireGeo = taskType ? await taskRequiresLocation(taskType) : true;
-    const result = await getTaskAccessStatus(scheduleId, storeId, geo, requireGeo);
+    // Item Receiving also accepts the store's storage locations (IT, Store Management).
+    const fences = taskType === 'item_dropping' ? 'receiving' : 'store';
+    const result = await getTaskAccessStatus(scheduleId, storeId, geo, requireGeo, fences);
     return NextResponse.json({ success: true, ...result });
   } catch (err) {
     console.error('[GET /api/employee/tasks/access]', err);

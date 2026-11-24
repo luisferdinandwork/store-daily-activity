@@ -99,13 +99,14 @@ function IssueRow({ issue, scanQtyClass, showCorrectBin }: { issue: BinCheckIssu
         {qty(issue.scanQuantity)}
       </td>
       <td className="py-2.5 pl-1 pr-3 text-center text-sm font-bold tabular-nums text-foreground">
-        {qty(issue.binQuantity)}
+        {/* Misplaced: the item sits in several bins and BC adds them up — that total would only confuse, so no number. */}
+        {issue.reason === 'misplaced' ? '–' : qty(issue.binQuantity)}
       </td>
     </tr>
   );
 }
 
-function ReasonSection({ reason, issues }: { reason: BinCheckReason; issues: BinCheckIssue[] }) {
+export function ReasonSection({ reason, issues }: { reason: BinCheckReason; issues: BinCheckIssue[] }) {
   const [expanded, setExpanded] = useState(false);
   const meta = BIN_CHECK_REASON_META[reason];
   const look = LOOK[reason];

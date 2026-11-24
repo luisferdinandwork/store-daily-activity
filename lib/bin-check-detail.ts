@@ -1,12 +1,13 @@
-// lib/audit-bin-detail.ts
+// lib/bin-check-detail.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// Audit "Hasil Cek Bin" → detail of ONE store-day: the whole answer of Business Central (ppBinContentCheckHeaders +
-// ppBinContentCheckLines), one row per item line with the API's own column names, grouped PER BIN. Pure, client-safe.
+// Cek Bin · what Business Central answered for ONE store-day (ppBinContentCheckHeaders + ppBinContentCheckLines),
+// one row per item line with the API's own column names. Pure, client-safe. Used by the bin-result modal of the
+// Ops / Audit "Progres Cek Bin" store page (components/bin-check/BinResultModal.tsx, via binDayLines()).
 //
-// What is added on top of the raw rows: the verdict of the line (`judgeStatus` — the same rule the report and the staff
-// app use), and a per-bin summary. A bin is WRONG as soon as one of its lines is wrong (the report counts bins the same
-// way, lib/audit-bin-report.ts). Any field BC sends on a line that is not one of the known ones (a price BC adds later,
-// for instance) is kept in `extra` and shown as an extra column — the page never needs a code change to show it.
+// What is added on top of the raw rows: the verdict of the line (`judgeStatus` — the same rule the round and the staff
+// app use), and a per-bin summary. A bin is WRONG as soon as one of its lines is wrong. Any field BC sends on a line
+// that is not one of the known ones (a price BC adds later, for instance) is kept in `extra` and shown as an extra
+// column — the modal never needs a code change to show it.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { BIN_CHECK_REASON_META, decodeODataText, isBcBinCheckHeader, judgeStatus, type BinCheckReason } from '@/lib/bin-check';
@@ -198,64 +199,41 @@ export function lineHighlights(l: Pick<BinDetailLine, 'wrong' | 'reason' | 'binC
   return { scanQuantity: qtyDiffers || l.reason === 'not_scanned' || l.reason === 'not_found', actualBinCodes: elsewhere };
 }
 
-// ─── Per-bin view ────────────────────────────────────────────────────────────
+// ─── One bin of the day (the bin-result modal) ───────────────────────────────
 
-export type BinVerdictFilter = 'all' | 'wrong' | 'right';
-export type BinSort = 'wrong' | 'bin' | 'bc';
-
-export const BIN_SORT_LABEL: Record<BinSort, string> = { wrong: 'Salah terbanyak', bin: 'Kode bin', bc: 'Urutan BC' };
-
-export interface BinViewFilter {
-  verdict: BinVerdictFilter;
-  /** Only bins / lines with this mistake. */
-  reason: BinCheckReason | null;
-  /** SKU, bin, status, "belongs in" bin — a bin whose code matches keeps all its lines. */
-  query: string;
-  /** Also show bins BC listed that nobody scanned. */
-  withUnscanned: boolean;
-  sort: BinSort;
-}
-
-export interface BinView {
-  bin: BinDetailBin;
-  /** The bin's wrong lines that pass the filter, in BC order. */
+export interface BinDayLines {
+  binCode: string;
+  /** BC has a scan of the bin that day (a header with `checked` not false). */
+  scanned: boolean;
+  /** The bin's summary for the day; null = BC lists nothing for it. */
+  bin: BinDetailBin | null;
+  /** Wrong lines first (BC order), then the right ones (BC order). */
   wrongLines: BinDetailLine[];
-  /** The bin's right lines that pass the filter, in BC order. */
   rightLines: BinDetailLine[];
+  extraColumns: string[];
 }
 
-/** The bins the page lists, each with its lines split into wrong (highlighted, first) and right. */
-export function binViews(detail: Pick<BinDetail, 'lines' | 'bins'>, f: BinViewFilter): BinView[] {
-  const q = f.query.trim().toLowerCase();
-  const byBin = new Map<string, BinDetailLine[]>();
-  for (const l of detail.lines) {
-    const list = byBin.get(l.binCode);
-    if (list) list.push(l);
-    else byBin.set(l.binCode, [l]);
-  }
-
-  const out: BinView[] = [];
-  for (const bin of detail.bins) {
-    if (!f.withUnscanned && !bin.checked) continue;
-    if (f.verdict === 'wrong' && bin.wrong === 0) continue;
-    if (f.verdict === 'right' && bin.wrong > 0) continue;
-    if (f.reason && !bin.reasons[f.reason]) continue;
-
-    let lines = byBin.get(bin.binCode) ?? [];
-    if (f.reason) lines = lines.filter((l) => l.reason === f.reason);
-    if (q && !bin.binCode.toLowerCase().includes(q)) {
-      lines = lines.filter((l) => [detailSku(l), l.actualBinCodes, l.status, l.reason ? BIN_CHECK_REASON_META[l.reason].label : ''].some((v) => v.toLowerCase().includes(q)));
-      if (lines.length === 0) continue;
-    }
-    out.push({ bin, wrongLines: lines.filter((l) => l.wrong), rightLines: lines.filter((l) => !l.wrong) });
-  }
-
-  const code = (a: BinView, b: BinView) => a.bin.binCode.localeCompare(b.bin.binCode, 'en', { numeric: true });
-  const cmp: Record<BinSort, (a: BinView, b: BinView) => number> = {
-    // Wrong bins first (most wrong items first), unscanned bins last.
-    wrong: (a, b) => Number(b.bin.checked) - Number(a.bin.checked) || b.bin.wrong - a.bin.wrong || code(a, b),
-    bin: code,
-    bc: (a, b) => a.bin.order - b.bin.order,
+/** One bin's lines out of a store-day answer (bin code compared upper-case, trimmed). */
+export function binDayLines(headers: readonly unknown[], binCode: string): BinDayLines {
+  const code = binCode.trim().toUpperCase();
+  // Several headers of the bin (any spelling) are one bin.
+  const own = headers.filter((h) => isBcBinCheckHeader(h) && h.binCode.trim().toUpperCase() === code).map((h) => ({ ...(h as object), binCode: code }));
+  const detail = buildBinDetail(own);
+  const bin = detail.bins[0] ?? null;
+  const lines = detail.lines.filter((l) => l.checked);
+  return {
+    binCode: code,
+    scanned: !!bin?.checked,
+    bin,
+    wrongLines: lines.filter((l) => l.wrong),
+    rightLines: lines.filter((l) => !l.wrong),
+    extraColumns: detail.extraColumns,
   };
-  return out.sort(cmp[f.sort]);
+}
+
+/** What GET …/[storeId]/result answers. */
+export interface BinDayResult extends BinDayLines {
+  state: 'ok' | 'not_configured' | 'unavailable';
+  day: string;
+  fetchedAt: string | null;
 }

@@ -65,6 +65,7 @@ const LABELS: Record<string, string> = {
   break_sessions: 'break sessions',
   user_store_assignments: 'store assignment history',
   store_status_history: 'status history',
+  store_storage_locations: 'storage locations',
   petty_cash_transactions: 'petty cash transactions',
   petty_cash_periods: 'petty cash periods',
   petty_cash_refills: 'petty cash refills',

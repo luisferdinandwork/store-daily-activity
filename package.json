@@ -29,6 +29,7 @@
     "test:transfer-report": "tsx scripts/test-transfer-order-report.ts",
     "test:bin-check": "tsx scripts/test-bin-check.ts",
     "test:bin-round": "tsx scripts/test-bin-round.ts",
+    "test:receiving-geofence": "tsx scripts/test-receiving-geofence.ts",
     "test:audit-so": "tsx scripts/test-audit-stock-opname.ts",
     "test:ops-dashboard": "tsx scripts/test-ops-dashboard.ts",
     "mock:bc-bin": "tsx scripts/mock-bc-bin-check.ts",

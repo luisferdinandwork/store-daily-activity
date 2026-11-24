@@ -146,6 +146,27 @@ async function main() {
     assert.deepEqual(wrong(''), { wrong: false });
   });
 
+  await ok('per-bin totals add up right AND wrong lines (a scanned bin always has one; unscanned + other stores never)', () => {
+    const r = buildBinCheckIssues({ headers: HEADERS.value, summaries: null, location: 'FF001', day: DAY });
+    // GDM1A1 lines: scan 1+0+3+2 = 6, bin 4+2+3+0 = 9, 4 lines
+    assert.deepEqual(r.bins, [{ binCode: 'GDM1A1', scanQuantity: 6, binQuantity: 9, lines: 4 }]);
+    const noLines = buildBinCheckIssues({
+      headers: [{ date: DAY, location: 'FF001', binCode: 'GDM2B2', checked: true, ppBinContentCheckLines: [] }],
+      summaries: null, location: 'FF001', day: DAY,
+    });
+    assert.deepEqual(noLines.bins, [{ binCode: 'GDM2B2', scanQuantity: 0, binQuantity: 0, lines: 0 }]);
+    // Headers feed down → no quantities at all, the page says so instead of guessing.
+    assert.deepEqual(buildBinCheckIssues({ headers: null, summaries: SUMMARY.value, location: 'FF001', day: DAY }).bins, []);
+  });
+
+  await ok('hints: Not Scanned / Not Found wording', () => {
+    assert.equal(BIN_CHECK_REASON_META.not_found.hint, 'Barang yang di-scan tidak ada di bin manapun.');
+    assert.equal(
+      BIN_CHECK_REASON_META.not_scanned.hint,
+      'Secara sistem barang tercatat di bin ini, namun fisiknya tidak ter-scan atau tidak ada di bin ini.',
+    );
+  });
+
   await ok('"Actual Bin": BC\'s actualBinCodes; the scanned bin stands in only where the item belongs in it', () => {
     const r = buildBinCheckIssues({
       headers: [{

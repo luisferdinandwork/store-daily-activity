@@ -12,10 +12,15 @@ import {
   DAILY_BIN_COUNT,
   EXCLUDED_BINS_TEXT,
   accuracyPct,
+  binHasResult,
+  binsWithoutResult,
+  scannedBinCodes,
+  buildBinDays,
   collectBinChecks,
   compareBinCodes,
   daysToFinish,
   foldBinChecks,
+  isEmptyDay,
   isExcludedBin,
   isFixed,
   isMonthFinal,
@@ -243,6 +248,66 @@ ok('own URL required; login falls back to the Cek Bin login, its own login wins'
     BC_API_BIN_LIST_PASSWORD: 'p2',
   } as unknown as NodeJS.ProcessEnv)!;
   assert.deepEqual([own.settings.username, own.settings.password], ['list', 'p2']);
+});
+
+console.log('Task done = every bin has a check result');
+
+ok('a bin has a result when the month judged it OR BC lists a check of it today; quantities do not matter', () => {
+  const entry = (binCode: string, status: 'pending' | 'correct' | 'wrong') => ({ position: 1, binCode, status, checkedOn: null, wrongCount: 0 });
+  const today = scannedBinCodes([
+    { binCode: 'gdm1a2', scanQuantity: 1, binQuantity: 40, lines: 1 },
+    { binCode: 'GDM1A5', scanQuantity: 0, binQuantity: 0, lines: 0 },
+  ]);
+  assert.equal(binHasResult(entry('GDM1A1', 'correct'), false), true, 'judged right (green)');
+  assert.equal(binHasResult(entry('GDM1A2', 'wrong'), false), true, 'judged wrong (yellow) still counts');
+  assert.equal(binHasResult(entry('GDM1A3', 'pending'), today.has('GDM1A3')), false);
+  assert.equal(binHasResult(entry('GDM1A3', 'pending'), today.has('GDM1A2')), true, 'BC lists it today (month data not synced yet)');
+  const list = [entry('GDM1A1', 'correct'), entry('GDM1A2', 'pending'), entry('GDM1A3', 'pending'), entry('GDM1A4', 'wrong'), entry('GDM1A5', 'pending')];
+  assert.deepEqual(binsWithoutResult(list, today).map((b) => b.binCode), ['GDM1A3'], 'case-insensitive; an empty scanned bin counts');
+  assert.deepEqual(binsWithoutResult(list.filter((b) => b.binCode !== 'GDM1A3'), today), []);
+});
+
+console.log('Harian tab = the month day by day');
+
+ok('every checked bin counts on ONE day: the list it answered, else its scan day as an extra; days add up to the month', () => {
+  const bin = (binCode: string, status: 'pending' | 'correct' | 'wrong', firstCheckedOn: string | null, firstWrongCount = 0) => ({ binCode, status, firstCheckedOn, firstWrongCount });
+  const bins = [
+    bin('A1', 'correct', '2026-11-20'),
+    bin('A2', 'wrong', '2026-11-20', 3),
+    bin('A3', 'pending', null),
+    bin('B1', 'correct', '2026-11-22'), // on the 20th's list, scanned two days later (not listed again)
+    bin('B2', 'wrong', '2026-11-22', 1), // on the 20th AND the 22nd's list, scanned on the 22nd
+    bin('C1', 'correct', '2026-11-21'), // scanned without being on any list
+    bin('C2', 'correct', '2026-10-31'), // outside the month: ignored
+  ];
+  const dailyLists = [
+    { day: '2026-11-20', binCodes: ['A1', 'A2', 'A3', 'B1', 'B2'] },
+    { day: '2026-11-22', binCodes: ['b2', 'A3'] },
+  ];
+  const days = buildBinDays({ yearMonth: '2026-11', today: '2026-11-22', bins, dailyLists });
+  assert.equal(days.length, 22, '1 … today, newest first');
+  assert.equal(days[0].day, '2026-11-22');
+  assert.equal(days[21].day, '2026-11-01');
+
+  const d20 = days.find((d) => d.day === '2026-11-20')!;
+  assert.deepEqual(d20.listed.map((t) => `${t.position}:${t.binCode}:${t.state}`), ['1:A1:correct', '2:A2:wrong', '3:A3:not_scanned', '4:B1:correct', '5:B2:not_scanned']);
+  assert.equal(d20.listed[1].wrongCount, 3);
+  assert.equal(d20.listed[3].checkedOn, '2026-11-22', 'B1 answered the 20th list, scanned on the 22nd');
+  assert.equal(d20.listed[4].checkedOn, '2026-11-22', 'B2 counts on the 22nd list — "di-scan 22 Nov" here');
+  assert.deepEqual([d20.correct, d20.wrong, d20.notScanned, d20.accuracy], [2, 1, 2, (2 / 3) * 100]);
+
+  const d21 = days.find((d) => d.day === '2026-11-21')!;
+  assert.deepEqual([d21.hasList, d21.extra.map((t) => `${t.binCode}:${t.position}:${t.state}`)], [false, ['C1:null:correct']]);
+  assert.equal(isEmptyDay(d21), false);
+
+  const d22 = days[0];
+  assert.deepEqual(d22.listed.map((t) => `${t.binCode}:${t.state}`), ['B2:wrong', 'A3:not_scanned']);
+  assert.deepEqual([d22.correct, d22.wrong, d22.notScanned], [0, 1, 1]);
+
+  const total = days.reduce((n, d) => n + d.correct + d.wrong, 0);
+  assert.equal(total, 5, 'A1 A2 B1 B2 C1 — each once (C2 is October)');
+  assert.equal(isEmptyDay(days.find((d) => d.day === '2026-11-05')!), true);
+  assert.deepEqual(buildBinDays({ yearMonth: '2026-12', today: '2026-11-22', bins, dailyLists }), [], 'a month that has not started');
 });
 
 console.log(`\n${checks} checks passed.`);

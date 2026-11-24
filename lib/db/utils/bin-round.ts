@@ -55,6 +55,7 @@ import {
   type BinProgressDetail,
   type BinProgressOverview,
   type BinProgressStoreRow,
+  type BinRoundDayList,
   type DailyBinList,
   type EmployeeBinRound,
 } from '@/lib/bin-round';
@@ -630,10 +631,26 @@ export async function getBinProgressDetail(params: { store: RoundStore; yearMont
     binList: toBinListSync(syncById.get(store.id)),
     resultsState,
     bins,
+    dailyLists: await readMonthLists(store.id, ym),
     todayList: ym === yearMonthOfDay(today) ? await readDailyList(store.id, today) : null,
     finalizedAt: month?.finalizedAt ? iso(month.finalizedAt) : null,
     excludedBins: await readExcludedBins(store.id),
   };
+}
+
+/** Every day list of the store's month, oldest first, bins in list order (the store page's "Harian" tab). */
+async function readMonthLists(storeId: number, ym: string): Promise<BinRoundDayList[]> {
+  const rows = await db
+    .select({ day: binCheckAssignments.checkDate, binCode: binCheckAssignments.binCode })
+    .from(binCheckAssignments)
+    .where(and(eq(binCheckAssignments.storeId, storeId), eq(binCheckAssignments.yearMonth, ym)))
+    .orderBy(asc(binCheckAssignments.checkDate), asc(binCheckAssignments.position));
+  const byDay = new Map<string, string[]>();
+  for (const r of rows) {
+    const day = String(r.day).slice(0, 10);
+    byDay.set(day, [...(byDay.get(day) ?? []), r.binCode]);
+  }
+  return [...byDay.entries()].map(([day, binCodes]) => ({ day, binCodes }));
 }
 
 /** The store's bins in BC now that the round leaves out (the bare DISPLAY bin), in bin-code order. */

@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useGeo } from '@/lib/hooks/useGeo';
-import type { GeoPoint } from '@/lib/geo';
+import { useAccessStatus } from '@/lib/hooks/useAccessStatus';
 import {
   CheckCircle2, Loader2, AlertCircle,
   Store, Warehouse, Clock, Truck, Package, Inbox, Search, X,
@@ -30,12 +30,6 @@ import { uploadTaskPhoto } from '@/lib/tasks-upload';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type Kind = 'dropping' | 'return';
-
-type AccessStatus =
-  | { status: 'ok' }
-  | { status: 'not_checked_in' }
-  | { status: 'outside_geofence'; distanceM: number; radiusM: number }
-  | { status: 'geo_unavailable' };
 
 interface StoreRef {
   id: number;
@@ -137,40 +131,6 @@ const KIND_CFG: Record<Kind, {
     uploadKind: 'item_return_courier_sign',
   },
 };
-
-// ─── Access hook ──────────────────────────────────────────────────────────────
-
-function useAccessStatus(
-  scheduleId: string,
-  storeId: string,
-  geo: GeoPoint | null,
-  geoReady: boolean,
-) {
-  const [accessStatus, setAccessStatus] = useState<AccessStatus | null>(null);
-  const [accessLoading, setAccessLoading] = useState(true);
-
-  const fetchAccess = useCallback(async () => {
-    if (!scheduleId || !storeId) {
-      setAccessLoading(false);
-      return;
-    }
-    setAccessLoading(true);
-    try {
-      const params = new URLSearchParams({ scheduleId, storeId });
-      if (geo) { params.set('lat', String(geo.lat)); params.set('lng', String(geo.lng)); if (geo.accuracy != null) params.set('acc', String(geo.accuracy)); }
-      const res = await fetch(`/api/employee/tasks/access?${params}`);
-      const data = await res.json() as AccessStatus;
-      setAccessStatus(data);
-    } catch {
-      setAccessStatus({ status: 'geo_unavailable' });
-    } finally {
-      setAccessLoading(false);
-    }
-  }, [scheduleId, storeId, geo]);
-
-  useEffect(() => { if (geoReady) fetchAccess(); }, [geoReady, fetchAccess]);
-  return { accessStatus, accessLoading, refreshAccess: fetchAccess };
-}
 
 // ─── Elapsed time ─────────────────────────────────────────────────────────────
 
@@ -562,15 +522,18 @@ export default function ItemTransfersPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const { accessStatus, accessLoading, refreshAccess } = useAccessStatus(
-    scheduleId, storeId, geo, geoReady,
-  );
+  // One access probe per tab: Receiving (`item_dropping`) may be confirmed in
+  // the store OR at one of its storage locations (IT sets them in Store
+  // Management); Item Return only in the store. Each also follows its own
+  // Task Management location setting.
+  const droppingAccess = useAccessStatus(scheduleId, storeId, geo, geoReady, undefined, 'item_dropping');
+  const returnAccess = useAccessStatus(scheduleId, storeId, geo, geoReady, undefined, 'item_return');
 
   const droppingLocked = droppingRequiresLocation
-    ? accessLoading || !accessStatus || accessStatus.status !== 'ok'
+    ? droppingAccess.accessLoading || droppingAccess.accessStatus?.status !== 'ok'
     : false;
   const returnLocked = returnRequiresLocation
-    ? accessLoading || !accessStatus || accessStatus.status !== 'ok'
+    ? returnAccess.accessLoading || returnAccess.accessStatus?.status !== 'ok'
     : false;
 
   const handleConfirm = useCallback(async (kind: Kind, entryId: string, qtyCounted: number, courierSignPhoto: string) => {
@@ -590,10 +553,8 @@ export default function ItemTransfersPage() {
           entryId: Number(entryId),
           qtyCounted,
           courierSignPhoto,
-          lat: geo?.lat,
-          lng: geo?.lng,
-          accuracy: geo?.accuracy,
-          skipGeo: !requiresLocation,
+          // The server reads the location setting itself; the fix is only sent when needed.
+          ...(requiresLocation ? { lat: geo?.lat, lng: geo?.lng, accuracy: geo?.accuracy } : {}),
         }),
       });
       const data = await res.json();
@@ -639,18 +600,19 @@ export default function ItemTransfersPage() {
   }
 
   const locked = tab === 'dropping' ? droppingLocked : returnLocked;
+  const access = tab === 'dropping' ? droppingAccess : returnAccess;
 
   return (
     <PageBody className="space-y-4">
       <AccessBanner
-        accessStatus={accessStatus}
-        accessLoading={accessLoading}
+        accessStatus={access.accessStatus}
+        accessLoading={access.accessLoading}
         geoReady={geoReady}
         geo={geo}
         geoError={geoError}
         onRefreshGeo={refreshGeo}
-        onRefreshAccess={refreshAccess}
-        requireGeo={requiresLocationAny}
+        onRefreshAccess={access.refreshAccess}
+        requireGeo={tab === 'dropping' ? droppingRequiresLocation : returnRequiresLocation}
       />
 
       <Segmented<Kind>

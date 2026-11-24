@@ -1,17 +1,16 @@
 // lib/bc/bin-check-audit.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// Server-side only: the Business Central reads behind the Audit pages "Hasil Cek Bin" and "Stock Opname". Same BC
-// company API + credentials as the staff Cek Bin (lib/bc/bin-content-check.ts → resolveBinCheckConfig:
-// BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD).
+// Server-side only: the Business Central reads behind the Audit "Stock Opname" and the bin-result modal of the
+// Ops / Audit "Progres Cek Bin" store page. Same BC company API + credentials as the staff Cek Bin
+// (lib/bc/bin-content-check.ts → resolveBinCheckConfig: BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD).
 //
-//   getBinCheckRangeHeaders   ppBinContentCheckHeaders + lines for a whole PERIOD in one query (optionally a few
-//                             locations) — only the fields the report needs ($select, also inside the $expand).
-//   getBinCheckDayHeaders     the same feed for ONE store + day, every field — so a price BC adds to the lines
-//                             later reaches the Stock Opname without a code change (see SO_PRICE_FIELDS).
+//   getBinCheckDayHeaders     ppBinContentCheckHeaders + lines for ONE store + day, every field — so a price BC adds
+//                             to the lines later reaches the Stock Opname without a code change (see SO_PRICE_FIELDS);
+//                             cached per store-day, so stepping through the bins of a day is one BC read.
 //   getStoreBinContents       ppQueryBinContents of a location NOW: how many bins hold stock + the quantity in them.
 //
 // Never throws: a missing login / timeout / bad answer comes back as state `not_configured` / `unavailable`, so BC can
-// never break an Audit page. Successful answers are cached briefly (a period that includes today shorter); failures
+// never break a page. Successful answers are cached briefly (today's day shorter); failures
 // are not cached.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -24,8 +23,6 @@ export type BcFeedState = 'ok' | 'not_configured' | 'unavailable';
 const HEADERS_ENTITY = 'ppBinContentCheckHeaders';
 const BIN_CONTENTS_ENTITY = 'ppQueryBinContents';
 const SCHEMA_VERSION = '2.0';
-/** A period of every store is a big answer; give it time, but never hang a page. */
-const RANGE_TIMEOUT_MS = 45_000;
 const DAY_TIMEOUT_MS = 20_000;
 
 const query = (options: Array<[string, string]>) => options.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
@@ -62,61 +59,13 @@ async function cached<T extends { state: BcFeedState }>(key: string, ttl: number
   return value;
 }
 
-const ttlFor = (lastDay: string) => (lastDay >= jakartaTodayKey() ? 60_000 : 10 * 60_000);
-
-// ─── Period (Hasil Cek Bin) ──────────────────────────────────────────────────
-
 export interface BinCheckRangeResult {
   state: BcFeedState;
   headers: unknown[];
   fetchedAt: string | null;
 }
 
-export function binCheckRangeUrl(baseUrl: string, from: string, to: string, locations?: readonly string[]): string {
-  const filter = [`date ge ${from}`, `date lt ${addDaysKey(to, 1)}`];
-  if (locations?.length === 1) filter.unshift(`location eq ${quote(locations[0])}`);
-  else if (locations && locations.length > 1) filter.unshift(`location in (${locations.map(quote).join(',')})`);
-  return `${baseUrl}${HEADERS_ENTITY}?${query([
-    ['$select', 'location,date,binCode,checked'],
-    ['$expand', 'ppBinContentCheckLines($select=binCode,scanQuantity,binQuantity,binContentCheckStatus)'],
-    ['$schemaversion', SCHEMA_VERSION],
-    ['$filter', filter.join(' and ')],
-  ])}`;
-}
-
-/** Every Cek Bin header (+ its lines) between `from` and `to` (Jakarta days, inclusive). */
-export async function getBinCheckRangeHeaders(params: {
-  from: string;
-  to: string;
-  /** Store codes; empty/undefined = every location. */
-  locations?: readonly string[];
-  force?: boolean;
-}): Promise<BinCheckRangeResult> {
-  const { from, to } = params;
-  const locations = [...new Set((params.locations ?? []).map((l) => l.trim().toUpperCase()).filter(Boolean))].sort();
-  const config = resolveBinCheckConfig();
-  if (!config) return { state: 'not_configured', headers: [], fetchedAt: null };
-  if (!isDayKey(from) || !isDayKey(to)) return { state: 'unavailable', headers: [], fetchedAt: null };
-
-  return cached(
-    `range|${from}|${to}|${locations.join(',')}`,
-    ttlFor(to),
-    async () => {
-      try {
-        const headers = await fetchAllBusinessCentralRows(binCheckRangeUrl(config.baseUrl, from, to, locations), config.settings, {
-          timeoutMs: RANGE_TIMEOUT_MS,
-        });
-        return { state: 'ok' as const, headers, fetchedAt: new Date().toISOString() };
-      } catch (err) {
-        logThrottled('range', `[bin-check-audit] ${HEADERS_ENTITY} ${from}..${to} failed:`, err);
-        return { state: 'unavailable' as const, headers: [], fetchedAt: null };
-      }
-    },
-    params.force,
-  );
-}
-
-// ─── One store-day, every field (Stock Opname) ───────────────────────────────
+// ─── One store-day, every field (Stock Opname · bin-result modal) ────────────
 
 export function binCheckDayUrl(baseUrl: string, location: string, day: string): string {
   return `${baseUrl}${HEADERS_ENTITY}?${query([

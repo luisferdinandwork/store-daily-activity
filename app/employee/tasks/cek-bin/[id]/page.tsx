@@ -3,10 +3,10 @@
 //
 // Cek Bin: the bins are scanned in Business Central. This page shows the day's 20 bins to scan
 // (monthly bin round — components/employee/DailyBinList.tsx: only bins not checked yet this month,
-// random, in walking order) and what BC says is still WRONG (components/employee/BinCheckResults.tsx).
-// There is nothing to fill in
-// and no submit button — the task is marked done by itself the moment the employee
-// opens it (once they are checked in / inside the store), see completeCekBin().
+// random, in walking order); tapping a scanned bin shows what BC says is still WRONG in it.
+// There is nothing to fill in and no submit button — the task is marked done by itself once
+// EVERY bin of the list has at least one check result from BC (the list reports it through
+// `onProgress`, the server re-checks it, see completeCekBin()).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGeo } from '@/lib/hooks/useGeo';
@@ -22,8 +22,7 @@ import {
 import {
   EmptyState, Notice, PageBody, SkeletonBlocks, TaskReviewNotices,
 } from '@/components/employee/ui';
-import BinCheckResults from '@/components/employee/BinCheckResults';
-import DailyBinList from '@/components/employee/DailyBinList';
+import DailyBinList, { type BinScanSummary } from '@/components/employee/DailyBinList';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -81,8 +80,11 @@ export default function CekBinDetailPage() {
   const [loading,       setLoading]       = useState(true);
   const [completing,    setCompleting]    = useState(false);
   const [completeError, setCompleteError] = useState<string | null>(null);
-  // One automatic attempt per page visit; "Coba lagi" is the manual retry.
+  // Every bin of today's list is scanned enough (or there is nothing to scan) — told by DailyBinList.
+  const [scanComplete, setScanComplete] = useState(false);
+  // One automatic attempt each time the list turns complete; "Coba lagi" is the manual retry.
   const autoTried = useRef(false);
+  const onProgress = useCallback((s: BinScanSummary) => setScanComplete(s.complete), []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,7 +111,7 @@ export default function CekBinDetailPage() {
   const locked     = !finished && !!accessStatus &&
     (accessStatus.status === 'not_checked_in' || accessStatus.status === 'outside_geofence');
 
-  // Opening the task IS doing it: POST once, server marks the day's Cek Bin completed.
+  // Scanning every bin enough IS doing the task: POST, the server re-checks BC and marks the day's Cek Bin completed.
   const complete = useCallback(async () => {
     if (!taskData) return;
     setCompleteError(null); setCompleting(true);
@@ -144,10 +146,11 @@ export default function CekBinDetailPage() {
     (accessStatus?.status === 'ok' || accessStatus?.status === 'geo_unavailable');
 
   useEffect(() => {
+    if (!scanComplete) { autoTried.current = false; return; }
     if (!ready || autoTried.current) return;
     autoTried.current = true;
     complete();
-  }, [ready, complete]);
+  }, [ready, scanComplete, complete]);
 
   function retry() { autoTried.current = true; complete(); }
 
@@ -187,18 +190,18 @@ export default function CekBinDetailPage() {
               <Notice tone="neutral" icon={Spinner}>Mencatat Cek BIN selesai…</Notice>
             ) : finished ? (
               <Notice tone="success" icon={CheckCircle2} title="Cek BIN sudah selesai">
-                Task ini tercatat selesai otomatis saat dibuka. Lanjutkan scan bin hari ini di BC — barang yang
-                masih salah tetap bisa diperbaiki: scan ulang di BC, lalu tekan Muat ulang.
+                Semua bin hari ini sudah punya hasil cek. Bin berwarna kuning masih punya barang yang salah — bisa
+                diperbaiki: scan ulang di BC, lalu tekan Muat ulang dan ketuk bin-nya.
               </Notice>
             ) : !locked && !completeError ? (
               <Notice tone="info" icon={Box}>
-                Task ini selesai otomatis begitu dibuka. Scan bin hari ini di BC — barang yang masih salah muncul di bawah.
+                Task ini selesai otomatis setelah semua bin di bawah punya hasil cek dari BC. Hijau = benar,
+                kuning = ada yang salah. Setelah scan, tekan Muat ulang.
               </Notice>
             ) : null}
 
-            {/* The day's 20 bins of the monthly round, then what BC says is wrong in today's scans (never blocks the task) */}
-            <DailyBinList taskId={taskData.id} />
-            <BinCheckResults taskId={taskData.id} />
+            {/* The day's 20 bins of the monthly round; a scanned bin opens what BC says is wrong in it */}
+            <DailyBinList taskId={taskData.id} onProgress={onProgress} />
           </div>
         )}
       </PageBody>

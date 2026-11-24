@@ -1,8 +1,9 @@
 // app/api/employee/tasks/cek-bin/route.ts
 //
-// Cek Bin has no submit step: the employee page calls this once when the task is
-// opened and the day's task is marked done (idempotent — see completeCekBin). The
-// bins and what is wrong in them come live from Business Central: ./results/route.ts.
+// Cek Bin has no submit step: the employee page calls this once every bin of the day's
+// list has a check result in BC and the task is marked done — completeCekBin
+// re-checks that against BC and is idempotent. The bins and what is wrong in them come
+// live from Business Central: ./bins/route.ts and ./results/route.ts.
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';

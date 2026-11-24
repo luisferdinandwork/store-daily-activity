@@ -2,11 +2,13 @@
 // components/ops/stores/StoreEditSheet.tsx
 //
 // Side sheet for creating a new store or editing an existing one's name,
-// address, and geolocation (latitude/longitude/geofence radius).
+// address, and geolocation (latitude/longitude/geofence radius), plus — IT
+// only — its storage locations: extra geotags that count ONLY for Item
+// Receiving (lib/store-storage-locations.ts).
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
-import { Crosshair, Loader2, Lock, Mail, MapPin, Store as StoreIcon } from 'lucide-react';
+import { Crosshair, Loader2, Lock, Mail, MapPin, Plus, Store as StoreIcon, Trash2, Warehouse } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Sheet, SheetContent, SheetTitle, SheetDescription, SheetHeader, SheetFooter } from '@/components/ui/sheet';
@@ -16,6 +18,39 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { StoreRow } from '@/app/api/ops/stores/route';
 import { STORE_STATUSES, STORE_STATUS_LABEL, type StoreStatus } from '@/lib/store-status';
+import {
+  STORAGE_LOCATIONS_MAX,
+  STORAGE_NAME_MAX,
+  distanceFromStoreM,
+  parseStorageLocations,
+} from '@/lib/store-storage-locations';
+
+/** A storage location row being edited; `key` is local only, `id` = a saved row. */
+interface StorageDraft {
+  key: string;
+  id?: number;
+  name: string;
+  latitude: string;
+  longitude: string;
+  geofenceRadiusM: string;
+}
+
+// Google Maps copies coordinates as "-6.1630687, 106.7739266".
+const COORDINATE_PAIR = /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/;
+
+function storagePayload(rows: StorageDraft[]) {
+  return rows.map(({ id, name, latitude, longitude, geofenceRadiusM }) => ({
+    ...(id !== undefined ? { id } : {}),
+    name: name.trim(),
+    latitude: latitude.trim(),
+    longitude: longitude.trim(),
+    geofenceRadiusM: geofenceRadiusM.trim(),
+  }));
+}
+
+function formatDistance(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(m >= 10_000 ? 0 : 1)} km` : `${m} m`;
+}
 
 interface AreaOption {
   id: number;
@@ -49,41 +84,83 @@ export default function StoreEditSheet({ mode, store, areas, fixedAreaId, onClos
   const [latitude, setLatitude] = useState(store?.latitude ?? '');
   const [longitude, setLongitude] = useState(store?.longitude ?? '');
   const [geofenceRadiusM, setGeofenceRadiusM] = useState(store?.geofenceRadiusM ?? '');
-  const [locating, setLocating] = useState(false);
+  const [initialStorage] = useState<StorageDraft[]>(() =>
+    (store?.storageLocations ?? []).map((l) => ({
+      key: `saved-${l.id}`,
+      id: l.id,
+      name: l.name,
+      latitude: l.latitude,
+      longitude: l.longitude,
+      geofenceRadiusM: String(Number(l.geofenceRadiusM)),
+    })),
+  );
+  const [storage, setStorage] = useState<StorageDraft[]>(initialStorage);
+  const storageDirty = useMemo(
+    () => JSON.stringify(storagePayload(storage)) !== JSON.stringify(storagePayload(initialStorage)),
+    [storage, initialStorage],
+  );
+  /** Which "use current location" is running: 'store', or a storage row's key. */
+  const [locating, setLocating] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Moving a store to another area is IT-only (the API also allows OPS HO).
   const areaLocked = mode === 'edit' ? !isIt : fixedAreaId !== undefined;
 
-  // Google Maps copies coordinates as "-6.1630687, 106.7739266" — split a pasted
-  // pair across both fields instead of leaving the whole string in latitude.
+  // Split a pasted Google Maps pair across both fields instead of leaving the
+  // whole string in latitude.
   function handleCoordinatePaste(e: React.ClipboardEvent<HTMLInputElement>) {
-    const m = /^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(e.clipboardData.getData('text'));
+    const m = COORDINATE_PAIR.exec(e.clipboardData.getData('text'));
     if (!m) return;
     e.preventDefault();
     setLatitude(m[1]);
     setLongitude(m[2]);
   }
 
-  function useCurrentLocation() {
+  function locate(target: string, onFix: (lat: string, lng: string) => void) {
     if (!navigator.geolocation) {
       toast.error('Geolocation is not supported on this device.');
       return;
     }
-    setLocating(true);
+    setLocating(target);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLatitude(pos.coords.latitude.toFixed(7));
-        setLongitude(pos.coords.longitude.toFixed(7));
-        setLocating(false);
+        onFix(pos.coords.latitude.toFixed(7), pos.coords.longitude.toFixed(7));
+        setLocating(null);
       },
       () => {
         toast.error('Could not get your current location.');
-        setLocating(false);
+        setLocating(null);
       },
       { timeout: 10_000, maximumAge: 0 },
     );
+  }
+
+  function useCurrentLocation() {
+    locate('store', (lat, lng) => { setLatitude(lat); setLongitude(lng); });
+  }
+
+  // ── Storage locations (Item Receiving only) ──
+  function updateStorage(key: string, patch: Partial<StorageDraft>) {
+    setStorage((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  }
+
+  function addStorage() {
+    setStorage((rows) => [
+      ...rows,
+      { key: `new-${Date.now()}-${rows.length}`, name: '', latitude: '', longitude: '', geofenceRadiusM: '' },
+    ]);
+  }
+
+  function removeStorage(key: string) {
+    setStorage((rows) => rows.filter((r) => r.key !== key));
+  }
+
+  function handleStoragePaste(key: string, e: React.ClipboardEvent<HTMLInputElement>) {
+    const m = COORDINATE_PAIR.exec(e.clipboardData.getData('text'));
+    if (!m) return;
+    e.preventDefault();
+    updateStorage(key, { latitude: m[1], longitude: m[2] });
   }
 
   async function handleSubmit() {
@@ -97,6 +174,11 @@ export default function StoreEditSheet({ mode, store, areas, fixedAreaId, onClos
       setError('Provide both latitude and longitude, or leave both empty.');
       return;
     }
+    const sendStorage = isIt && (mode === 'create' ? storage.length > 0 : storageDirty);
+    if (sendStorage) {
+      const checked = parseStorageLocations(storagePayload(storage));
+      if (!checked.ok) { setError(checked.error); return; }
+    }
 
     setSaving(true);
     try {
@@ -105,6 +187,7 @@ export default function StoreEditSheet({ mode, store, areas, fixedAreaId, onClos
             latitude: latitude || null,
             longitude: longitude || null,
             geofenceRadiusM: geofenceRadiusM || null,
+            ...(sendStorage ? { storageLocations: storagePayload(storage) } : {}),
           }
         : {};
 
@@ -303,10 +386,10 @@ export default function StoreEditSheet({ mode, store, areas, fixedAreaId, onClos
                   variant="outline"
                   size="sm"
                   onClick={useCurrentLocation}
-                  disabled={saving || locating}
+                  disabled={saving || locating !== null}
                   className="h-7 gap-1.5 text-xs"
                 >
-                  {locating ? <Loader2 className="h-3 w-3 animate-spin" /> : <Crosshair className="h-3 w-3" />}
+                  {locating === 'store' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Crosshair className="h-3 w-3" />}
                   Use current location
                 </Button>
               )}
@@ -360,10 +443,158 @@ export default function StoreEditSheet({ mode, store, areas, fixedAreaId, onClos
                 disabled={saving || !isIt}
               />
               <p className="text-[11px] text-muted-foreground">
-                How close an employee must be to this point to check in.
+                How close an employee must be to this point to check in and do tasks.
               </p>
             </div>
           </div>
+
+          {(isIt || storage.length > 0) && (
+            <div className="space-y-2.5 rounded-xl border border-border bg-secondary/40 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Warehouse className="h-3.5 w-3.5" />
+                  Storage locations
+                  <span className="rounded-full bg-sky-100 px-1.5 py-px text-[10px] font-semibold text-sky-700">
+                    Item Receiving only
+                  </span>
+                  {!isIt && <Lock className="h-3 w-3 text-muted-foreground" />}
+                </p>
+                {storage.length > 0 && (
+                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                    {storage.length}/{STORAGE_LOCATIONS_MAX}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                For a stock room far from the store. Staff can confirm <span className="font-medium">Receiving</span> on
+                the Transfer page at the store location above <span className="font-medium">or</span> at any of these
+                points. Check-in and every other task still use the store location only.
+                {!isIt && ' Only IT can change them.'}
+              </p>
+
+              {storage.length === 0 && (
+                <p className="rounded-lg border border-dashed border-border bg-background/60 px-3 py-2.5 text-center text-[11px] text-muted-foreground">
+                  No storage locations — Receiving uses the store location only.
+                </p>
+              )}
+
+              {storage.map((row, i) => {
+                const away = distanceFromStoreM({ latitude, longitude }, row);
+                return (
+                  <div key={row.key} className="space-y-2 rounded-lg border border-border bg-background p-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-sky-50 text-[11px] font-semibold text-sky-700">
+                        {i + 1}
+                      </span>
+                      <Input
+                        aria-label={`Storage location ${i + 1} name`}
+                        value={row.name}
+                        maxLength={STORAGE_NAME_MAX}
+                        onChange={(e) => updateStorage(row.key, { name: e.target.value })}
+                        placeholder="e.g. Gudang lantai 3"
+                        disabled={saving || !isIt}
+                        className="h-8 text-sm"
+                      />
+                      {isIt && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            title="Use current location"
+                            aria-label={`Use current location for storage location ${i + 1}`}
+                            onClick={() => locate(row.key, (lat, lng) => updateStorage(row.key, { latitude: lat, longitude: lng }))}
+                            disabled={saving || locating !== null}
+                            className="h-8 w-8 shrink-0"
+                          >
+                            {locating === row.key
+                              ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              : <Crosshair className="h-3.5 w-3.5" />}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            title="Remove"
+                            aria-label={`Remove storage location ${i + 1}`}
+                            onClick={() => removeStorage(row.key)}
+                            disabled={saving}
+                            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-[1fr_1fr_5.5rem] gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-normal text-muted-foreground">Latitude</Label>
+                        <Input
+                          aria-label={`Storage location ${i + 1} latitude`}
+                          inputMode="decimal"
+                          value={row.latitude}
+                          onChange={(e) => updateStorage(row.key, { latitude: e.target.value })}
+                          onPaste={(e) => handleStoragePaste(row.key, e)}
+                          placeholder="-6.1630687"
+                          disabled={saving || !isIt}
+                          className="h-8 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-normal text-muted-foreground">Longitude</Label>
+                        <Input
+                          aria-label={`Storage location ${i + 1} longitude`}
+                          inputMode="decimal"
+                          value={row.longitude}
+                          onChange={(e) => updateStorage(row.key, { longitude: e.target.value })}
+                          placeholder="106.7739266"
+                          disabled={saving || !isIt}
+                          className="h-8 text-sm"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-normal text-muted-foreground">Radius (m)</Label>
+                        <Input
+                          aria-label={`Storage location ${i + 1} radius in metres`}
+                          inputMode="decimal"
+                          value={row.geofenceRadiusM}
+                          onChange={(e) => updateStorage(row.key, { geofenceRadiusM: e.target.value })}
+                          placeholder="100"
+                          disabled={saving || !isIt}
+                          className="h-8 text-sm"
+                        />
+                      </div>
+                    </div>
+                    {away !== null && (
+                      <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        {formatDistance(away)} from the store location
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+              {isIt && storage.length < STORAGE_LOCATIONS_MAX && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={addStorage}
+                  disabled={saving}
+                  className="h-8 w-full gap-1.5 border-dashed bg-background/60 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add storage location
+                </Button>
+              )}
+              {isIt && storage.length > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                  Tip: paste Google Maps coordinates into Latitude to fill both. Empty radius = 100 m.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <SheetFooter className="flex-row gap-2 border-t border-border">

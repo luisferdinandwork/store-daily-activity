@@ -49,6 +49,7 @@ import {
   UserPlus,
   Users,
   Wallet,
+  Warehouse,
   X,
 } from 'lucide-react';
 
@@ -527,6 +528,17 @@ function StoreTableRow({
                 <MapPin className="h-2.5 w-2.5 shrink-0" />
                 <span className="truncate max-w-[220px]">{store.address}</span>
               </div>
+              {store.storageLocations.length > 0 && (
+                <div
+                  title={`Item Receiving can also be confirmed at: ${store.storageLocations.map((l) => l.name).join(', ')}`}
+                  className="mt-0.5 flex items-center gap-1 text-[11px] text-sky-700"
+                >
+                  <Warehouse className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate max-w-[220px]">
+                    {store.storageLocations.length} storage location{store.storageLocations.length !== 1 ? 's' : ''} · Receiving
+                  </span>
+                </div>
+              )}
               {isIt && (
                 <div
                   title="Store email — used by Lupa password"

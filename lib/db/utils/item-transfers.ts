@@ -15,7 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { GeoPoint } from '@/lib/geo';
-import { assertInGeofence } from '@/lib/db/utils/geofence';
+import { assertInGeofence, assertInReceivingGeofence } from '@/lib/db/utils/geofence';
 import { db } from '@/lib/db';
 import { taskAttendanceProblem } from '@/lib/db/utils/task-attendance-gate';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
@@ -51,17 +51,26 @@ async function assertCheckedIn(scheduleId: number): Promise<string | null> {
   return taskAttendanceProblem(scheduleId);
 }
 
+/**
+ * `fences`: 'store' = the store's own geotag (Item Return, like every task);
+ * 'receiving' = the store OR one of its storage locations — Item Receiving
+ * only, for stores whose stock room is far from the shop (IT sets them in
+ * Store Management, table store_storage_locations).
+ */
 async function assertCanProgressTask(
   scheduleId: number,
   storeId: number,
   geo: GeoPoint,
-  skipGeo?: boolean,
+  skipGeo: boolean | undefined,
+  fences: 'store' | 'receiving',
 ): Promise<string | null> {
   const checkInErr = await assertCheckedIn(scheduleId);
   if (checkInErr) return checkInErr;
 
   if (!skipGeo) {
-    const geoErr = await assertInGeofence(storeId, geo);
+    const geoErr = fences === 'receiving'
+      ? await assertInReceivingGeofence(storeId, geo)
+      : await assertInGeofence(storeId, geo);
     if (geoErr) return geoErr;
   }
 
@@ -1192,7 +1201,7 @@ export async function confirmItemReturn(
   input: ConfirmEntryInput,
 ): Promise<TaskResult<ItemReturnEntry>> {
   try {
-    const gateErr = await assertCanProgressTask(input.scheduleId, input.storeId, input.geo, input.skipGeo);
+    const gateErr = await assertCanProgressTask(input.scheduleId, input.storeId, input.geo, input.skipGeo, 'store');
     if (gateErr) return { success: false, error: gateErr };
 
     const validationErr = validateConfirmInput(input);
@@ -1244,7 +1253,8 @@ export async function confirmItemDropping(
   input: ConfirmEntryInput,
 ): Promise<TaskResult<ItemDroppingEntry>> {
   try {
-    const gateErr = await assertCanProgressTask(input.scheduleId, input.storeId, input.geo, input.skipGeo);
+    // Receiving may be confirmed in the store or at one of its storage locations.
+    const gateErr = await assertCanProgressTask(input.scheduleId, input.storeId, input.geo, input.skipGeo, 'receiving');
     if (gateErr) return { success: false, error: gateErr };
 
     const validationErr = validateConfirmInput(input);
