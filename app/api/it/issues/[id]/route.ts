@@ -11,6 +11,10 @@
 //               (employee-only, see /api/employee/issues/[id]) — never the
 //               other way around. Releases a Store Closing held by it.
 //
+// DELETE — IT removes an issue PERMANENTLY: any status, any reporter, any
+//          destination (see lib/db/utils/issue-deletion.ts for what goes with
+//          it). A Store Closing held by it is reopened first.
+//
 // IT sees every store — no area scoping (unlike Ops).
 
 import { NextResponse } from 'next/server';
@@ -26,6 +30,7 @@ import {
   type IssueStatus,
 } from '@/lib/db/utils/issues';
 import { reopenStoreClosingHoldForIssue } from '@/lib/db/utils/store-closing';
+import { deleteIssuePermanently } from '@/lib/db/utils/issue-deletion';
 
 const VALID_STATUSES: IssueStatus[] = ['reported', 'in_review', 'completed'];
 
@@ -186,5 +191,34 @@ export async function PATCH(
   } catch (err) {
     console.error('[PATCH /api/it/issues/[id]]', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  _req: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    const { id } = await params;
+
+    const scope = await resolveItScope();
+    if (!scope.ok) {
+      return NextResponse.json({ error: scope.error }, { status: scope.status });
+    }
+
+    const issueId = Number(id);
+    if (!Number.isInteger(issueId) || issueId <= 0) {
+      return NextResponse.json({ error: 'Bad id' }, { status: 400 });
+    }
+
+    const result = await deleteIssuePermanently(issueId);
+    if (!result.success) {
+      return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+    }
+
+    return NextResponse.json({ success: true, ...result.data });
+  } catch (err) {
+    console.error('[DELETE /api/it/issues/[id]]', err);
+    return NextResponse.json({ success: false, error: 'Internal server error' }, { status: 500 });
   }
 }

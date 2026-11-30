@@ -5,14 +5,16 @@
 // Every issue in the system, drafts included, whoever it's routed to (GET
 // /api/it/issues). IT can send any draft (e.g. a Store Closing On Hold draft
 // its store never sent) and review / complete the issues routed to IT; the
-// rest are view-only here (PATCH /api/it/issues/[id]).
+// rest are view-only here (PATCH /api/it/issues/[id]). IT can also delete
+// any issue PERMANENTLY from the drawer (DELETE /api/it/issues/[id]; the ref
+// number must be typed back) — a Store Closing it holds is reopened first.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
-  ArrowRight, Inbox, Loader2, Lock, Search, Send, Shield, X,
+  ArrowRight, Inbox, Loader2, Lock, Search, Send, Shield, Trash2, X,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -152,13 +154,70 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-function IssueDrawer({ issue, onClose, onAction, updating }: {
+function DeleteIssuePanel({ issue, deleting, onCancel, onConfirm }: {
+  issue: ItIssue;
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [typed, setTyped] = useState('');
+  const ref = refNo(issue.id);
+  const clean = (v: string) => v.trim().replace(/^#/, '').replace(/^0+/, '');
+  const matches = clean(typed) === clean(ref);
+  const files = issue.attachmentUrls.length + issue.baAttachmentUrls.length;
+
+  return (
+    <div className="space-y-2.5 rounded-md border border-rose-200 bg-rose-50 p-3">
+      <p className="text-xs font-semibold text-rose-800">Delete {ref} permanently?</p>
+      <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-relaxed text-rose-700">
+        <li>The issue and its routing are removed for every role. This cannot be undone.</li>
+        {files > 0 && <li>{files} attached file{files !== 1 ? 's' : ''} (photos / Berita Acara) will be deleted too.</li>}
+        {issue.isStoreClosingHold && issue.status !== 'completed' && (
+          <li>The Store Closing task it holds On Hold is reopened, as if the issue were completed.</li>
+        )}
+      </ul>
+      <label className="block text-[11px] text-rose-800">
+        Type <span className="font-mono font-semibold">{ref}</span> to confirm
+        <input
+          autoFocus
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && matches && !deleting) onConfirm(); }}
+          className="mt-1 h-8 w-full rounded-md border border-rose-200 bg-white px-2 font-mono text-xs text-slate-800 focus:border-rose-400 focus:outline-none"
+          placeholder={ref}
+        />
+      </label>
+      <div className="flex gap-2">
+        <button
+          onClick={onCancel}
+          disabled={deleting}
+          className="h-8 flex-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+        >
+          Cancel
+        </button>
+        <button
+          onClick={onConfirm}
+          disabled={!matches || deleting}
+          className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md bg-rose-600 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+        >
+          {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+          Delete permanently
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function IssueDrawer({ issue, onClose, onAction, updating, onDelete, deleting }: {
   issue: ItIssue;
   onClose: () => void;
   onAction: (issue: ItIssue, next: IssueStatus) => void;
   updating: boolean;
+  onDelete: (issue: ItIssue) => void;
+  deleting: boolean;
 }) {
   const action = nextAction(issue);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -236,8 +295,15 @@ function IssueDrawer({ issue, onClose, onAction, updating }: {
         </div>
 
         {/* Footer */}
-        <div className="border-t border-slate-200 px-5 py-3">
-          {action ? (
+        <div className="space-y-2 border-t border-slate-200 px-5 py-3">
+          {confirmDelete ? (
+            <DeleteIssuePanel
+              issue={issue}
+              deleting={deleting}
+              onCancel={() => setConfirmDelete(false)}
+              onConfirm={() => onDelete(issue)}
+            />
+          ) : action ? (
             <button
               onClick={() => onAction(issue, action.status)}
               disabled={updating}
@@ -264,6 +330,16 @@ function IssueDrawer({ issue, onClose, onAction, updating }: {
                   : 'Not routed to IT — view only.'}
             </p>
           )}
+          {!confirmDelete && (
+            <button
+              onClick={() => setConfirmDelete(true)}
+              disabled={updating || deleting}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-50 disabled:opacity-60"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete permanently
+            </button>
+          )}
         </div>
       </aside>
     </div>
@@ -285,6 +361,7 @@ export default function ItIssuesPage() {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (authStatus === 'loading') return;
@@ -365,6 +442,28 @@ export default function ItIssuesPage() {
       toast.error(err instanceof Error ? err.message : 'Update failed.');
     } finally {
       setUpdating(false);
+    }
+  }
+
+  async function handleDelete(issue: ItIssue) {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/it/issues/${issue.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data?.error ?? 'Delete failed.');
+      const reopened: number[] = data.reopenedStoreClosingTaskIds ?? [];
+      toast.success(
+        reopened.length
+          ? `${refNo(issue.id)} deleted. The Store Closing it held is reopened.`
+          : `${refNo(issue.id)} deleted permanently.`,
+      );
+      setSelectedId(null);
+      setIssuesList((list) => list.filter((i) => i.id !== issue.id));
+      void load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Delete failed.');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -517,15 +616,18 @@ export default function ItIssuesPage() {
 
         {!loading && (
           <p className="px-1 text-[11px] text-slate-400">
-            Showing {visible.length} of {issuesList.length}. IT can send any draft, and review or complete issues routed to IT.
+            Showing {visible.length} of {issuesList.length}. IT can send any draft, review or complete issues routed to IT, and permanently delete any issue.
           </p>
         )}
       </div>
 
       {selected && (
         <IssueDrawer
+          key={selected.id}
           issue={selected}
           updating={updating}
+          deleting={deleting}
+          onDelete={handleDelete}
           onAction={handleAction}
           onClose={() => setSelectedId(null)}
         />
