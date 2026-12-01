@@ -982,6 +982,16 @@ export const storeClosingTasks = pgTable('store_closing_tasks', {
   indodanaDashboardPhoto:   text('indodana_dashboard_photo'),
   indodanaDashboardPhotoAt: timestamp('indodana_dashboard_photo_at'),
 
+  /**
+   * Special Order money of the day (lib/store-closing-special-order.ts). NULL = blank.
+   * Optional; once above Rp 0 the receipt photos below are a must.
+   */
+  specialOrderAmount: decimal('special_order_amount', { precision: 14, scale: 2 }),
+  /** Special Order receipt photos — JSON array of URLs (up to SPECIAL_ORDER_PHOTO_MAX). */
+  specialOrderPhotos:   text('special_order_photos'),
+  specialOrderBy:       text('special_order_by').references(() => users.id),
+  specialOrderAt:       timestamp('special_order_at'),
+
   // 5. Open Statement
   openStatementDecision:   text('open_statement_decision').$type<'post_statement' | 'on_hold' | null>(),
   openStatementHoldReason: text('open_statement_hold_reason'),

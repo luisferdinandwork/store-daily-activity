@@ -58,6 +58,7 @@ export async function getClosingMoneyReport(
         date: storeClosingTasks.date,
         status: storeClosingTasks.status,
         opMeVoucher: storeClosingTasks.opMeVoucherAmount,
+        specialOrder: storeClosingTasks.specialOrderAmount,
       })
       .from(storeClosingTasks)
       .where(and(
@@ -109,12 +110,13 @@ export async function getClosingMoneyReport(
   // Card side, keyed by store + sales day. The same day can sit in the table under
   // both encodings; keep the one that actually holds figures.
   const sideKey = (id: number, day: string) => `${id}:${day}`;
-  type Card = Pick<ClosingMoneyRow, 'banks' | 'opMeVoucher'> & { cells: ReturnType<typeof bankCells>; weight: number };
+  type Card = Pick<ClosingMoneyRow, 'banks' | 'opMeVoucher' | 'specialOrder'> & { cells: ReturnType<typeof bankCells>; weight: number };
   const cards = new Map<string, Card>();
   for (const t of closingRows) {
     const entries = toEdcEntries(edcByTask.get(t.id) ?? []);
     const opMeVoucher = t.opMeVoucher != null ? Number(t.opMeVoucher) : null;
-    const hasFigures = entries.length > 0 || opMeVoucher !== null;
+    const specialOrder = t.specialOrder != null ? Number(t.specialOrder) : null;
+    const hasFigures = entries.length > 0 || opMeVoucher !== null || specialOrder !== null;
     // A closing nobody has filled in or submitted yet is just an empty draft.
     if (!hasFigures && t.status !== 'completed' && t.status !== 'pending') continue;
 
@@ -123,7 +125,8 @@ export async function getClosingMoneyReport(
       banks: bankTotals(entries),
       cells: bankCells(entries),
       opMeVoucher,
-      weight: entries.length + (opMeVoucher !== null ? 1 : 0),
+      specialOrder,
+      weight: entries.length + (opMeVoucher !== null ? 1 : 0) + (specialOrder !== null ? 1 : 0),
     };
     const prev = cards.get(key);
     if (!prev || card.weight > prev.weight) cards.set(key, card);
@@ -179,6 +182,7 @@ export async function getClosingMoneyReport(
       banks: card?.banks ?? emptyBanks(),
       ...(detail ? { cells: card?.cells ?? emptyCells() } : {}),
       opMeVoucher: card?.opMeVoucher ?? null,
+      specialOrder: card?.specialOrder ?? null,
       setoran: cash.get(key) ?? null,
     });
   }

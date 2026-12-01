@@ -34,6 +34,7 @@ import {
 import { toEdcEntries, type EdcEntry } from '@/lib/store-closing-edc';
 import { getHiddenStores } from '@/lib/db/utils/it-only-stores';
 import { getCorrectionMarks } from '@/lib/db/utils/store-closing-correction';
+import { parseSpecialOrderPhotos } from '@/lib/store-closing-special-order';
 
 const iso = (d: Date | null | undefined): string | null =>
   d instanceof Date && !Number.isNaN(d.getTime()) ? d.toISOString() : null;
@@ -128,6 +129,8 @@ async function toRows(
       opMeVoucher: task?.opMeVoucherAmount != null ? Number(task.opMeVoucherAmount) : null,
       salesCash: task?.salesCashAmount != null ? Number(task.salesCashAmount) : null,
       indodanaPhoto: task?.indodanaDashboardPhoto ?? null,
+      specialOrder: task?.specialOrderAmount != null ? Number(task.specialOrderAmount) : null,
+      specialOrderPhotos: parseSpecialOrderPhotos(task?.specialOrderPhotos),
       edcNotes: task?.edcSummaryNotes ?? null,
       edcBy: name(task?.edcSummaryBy),
       edcAt: iso(task?.edcSummaryAt),

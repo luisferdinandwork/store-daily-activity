@@ -3,7 +3,7 @@
 //
 // The Ops Dashboard on a phone (below `md`; app/ops/page.tsx renders the desktop panel above it
 // from the same data). Top to bottom: a greeting card, today's two rates with the stores that
-// need attention, the trend, what is waiting for approval / review, the transfer orders held up
+// need attention, the trend, the performance target, what is waiting for approval / review, the transfer orders held up
 // in each phase, and — Ops HO / IT only — the stores that still need a visit this week.
 
 import { useSession } from 'next-auth/react';
@@ -14,6 +14,7 @@ import type { DashboardData } from '@/lib/ops-dashboard';
 import type { DashboardQueues } from '@/lib/ops-dashboard-queues';
 import { MobileSectionTitle } from './MobileKit';
 import TrendChart from '@/components/ops/dashboard/TrendChart';
+import PerformanceCard from '@/components/ops/dashboard/PerformanceCard';
 import TodayCards from '@/components/ops/dashboard/TodayCards';
 import { IssueQueue, PettyCashQueue, TransferAverage, VisitQueue } from '@/components/ops/dashboard/QueueWidgets';
 
@@ -98,6 +99,11 @@ export default function DashboardMobile({
       {/* ── Trend ─────────────────────────────────────────────────────────── */}
       <section className="px-4 pt-6">
         <TrendChart className="p-4" />
+      </section>
+
+      {/* ── Performance target ───────────────────────────────────────────── */}
+      <section className="px-4 pt-6">
+        <PerformanceCard className="p-4" />
       </section>
 
       {/* ── Approvals & reviews ──────────────────────────────────────────── */}

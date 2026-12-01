@@ -42,6 +42,7 @@ import {
   type EdcEntryLike,
   type EdcSummary,
 } from '@/lib/store-closing-edc';
+import { SPECIAL_ORDER_PHOTO_LABEL, parseSpecialOrderPhotos } from '@/lib/store-closing-special-order';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -1172,6 +1173,8 @@ function StoreClosingDetail({ task }: { task: FlatTask }) {
   const edc            = edcSummaryOf(e);
   const closingTotal   = closingTotalOf(e);
   const indodanaPhoto = typeof e.indodanaDashboardPhoto === 'string' ? e.indodanaDashboardPhoto : null;
+  const specialOrderAmount = e.specialOrderAmount == null ? null : Number(e.specialOrderAmount);
+  const specialOrderPhotos = parseSpecialOrderPhotos(e.specialOrderPhotos);
   const edcBy          = actorName(e, 'edcSummary');
   const edcAt          = actorAt(e, 'edcSummary');
 
@@ -1261,6 +1264,22 @@ function StoreClosingDetail({ task }: { task: FlatTask }) {
 
       {/* Sales Cash + EDC + OP/ME/VOUCHER, added into one */}
       {closingTotal.hasData && <ClosingTotalCard total={closingTotal} />}
+
+      {/* Special Order — optional; its receipts are a must once there is one. Not in Total Sales. */}
+      <p className="mb-1 mt-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">Special Order</p>
+      <div className="divide-y divide-slate-100">
+        <InfoRow
+          label="Total Special Order"
+          value={
+            specialOrderAmount == null
+              ? <span className="text-slate-400">Tidak diisi</span>
+              : fmtRupiah(specialOrderAmount)
+          }
+        />
+      </div>
+      {specialOrderPhotos.length > 0 && (
+        <PhotoGrid label={SPECIAL_ORDER_PHOTO_LABEL} photos={specialOrderPhotos} columns={2} />
+      )}
 
       {/* 3 · EDC Settlement */}
       <p className="mb-1 mt-3 text-[10px] font-bold uppercase tracking-widest text-slate-400">EDC Settlement</p>

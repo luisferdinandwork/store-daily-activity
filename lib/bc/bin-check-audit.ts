@@ -2,7 +2,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Server-side only: the Business Central reads behind the Audit "Stock Opname" and the bin-result modal of the
 // Ops / Audit "Progres Cek Bin" store page. Same BC company API + credentials as the staff Cek Bin
-// (lib/bc/bin-content-check.ts → resolveBinCheckConfig: BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD).
+// (lib/bc/bin-content-check.ts → getBinCheckConfig: IT's `bin_check` row in BC Credentials, else BC_API_BIN_BASE_URL /
+// BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD).
 //
 //   getBinCheckDayHeaders     ppBinContentCheckHeaders + lines for ONE store + day, every field — so a price BC adds
 //                             to the lines later reaches the Stock Opname without a code change (see SO_PRICE_FIELDS);
@@ -15,7 +16,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { fetchAllBusinessCentralRows } from '@/lib/bc/client';
-import { resolveBinCheckConfig } from '@/lib/bc/bin-content-check';
+import { getBinCheckConfig } from '@/lib/bc/bin-content-check';
 import { addDaysKey, isDayKey, jakartaTodayKey } from '@/lib/day-bucket';
 
 export type BcFeedState = 'ok' | 'not_configured' | 'unavailable';
@@ -77,7 +78,7 @@ export function binCheckDayUrl(baseUrl: string, location: string, day: string): 
 
 export async function getBinCheckDayHeaders(params: { location: string; day: string; force?: boolean }): Promise<BinCheckRangeResult> {
   const location = params.location.trim().toUpperCase();
-  const config = resolveBinCheckConfig();
+  const config = await getBinCheckConfig();
   if (!config) return { state: 'not_configured', headers: [], fetchedAt: null };
   if (!location || !isDayKey(params.day)) return { state: 'unavailable', headers: [], fetchedAt: null };
 
@@ -120,7 +121,7 @@ export function binContentsUrl(baseUrl: string, location: string): string {
 
 export async function getStoreBinContents(params: { location: string; force?: boolean }): Promise<StoreBinContents> {
   const location = params.location.trim().toUpperCase();
-  const config = resolveBinCheckConfig();
+  const config = await getBinCheckConfig();
   if (!config) return { state: 'not_configured', bins: null, quantity: null, fetchedAt: null };
   if (!location) return { state: 'unavailable', bins: null, quantity: null, fetchedAt: null };
 

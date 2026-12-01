@@ -89,6 +89,9 @@ export async function POST(req: NextRequest) {
       opMeVoucherAmount?: number | null;
       salesCashAmount?: number | null;
       indodanaDashboardPhoto?: string | null;
+      // Special Order — always part of the closing (lib/store-closing-special-order.ts).
+      specialOrderAmount?: number | null;
+      specialOrderPhotos?: string[] | null;
       openStatementDecision?: StoreClosingOpenStatementDecision;
       openStatementHoldReason?: string;
       // Picked from the IT list (GET /api/employee/store-closing/hold-categories).
@@ -143,6 +146,9 @@ export async function POST(req: NextRequest) {
       opMeVoucherAmount: body.opMeVoucherAmount ?? null,
       salesCashAmount: body.salesCashAmount ?? null,
       indodanaDashboardPhoto: body.indodanaDashboardPhoto ?? null,
+      // undefined (not sent) = keep what is stored; see submitStoreClosing.
+      specialOrderAmount: body.specialOrderAmount,
+      specialOrderPhotos: body.specialOrderPhotos,
       openStatementDecision,
       openStatementHoldReason: body.openStatementHoldReason,
       openStatementHoldCategoryId:

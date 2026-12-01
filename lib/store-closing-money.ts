@@ -62,6 +62,11 @@ export interface ClosingMoneyRow {
   cells?: BankCells;
   /** null = not filled in. */
   opMeVoucher: number | null;
+  /**
+   * Special Order money of the sales day (Store Closing, lib/store-closing-special-order.ts);
+   * null = not filled in. Not part of Total Sales.
+   */
+  specialOrder: number | null;
 
   /** Null = no setoran submitted for the morning after (yet). */
   setoran: ClosingMoneySetoran | null;
@@ -103,7 +108,9 @@ export const emptyCells = (): BankCells =>
 
 /** Anything at all to show for the day — a setoran, or a Store Closing with a figure on it. */
 export function hasSalesFigure(row: ClosingMoneyRow): boolean {
-  return Boolean(row.setoran) || (row.hasClosing && (row.opMeVoucher !== null || Object.values(row.banks).some((v) => v !== null)));
+  return Boolean(row.setoran) || (row.hasClosing && (
+    row.opMeVoucher !== null || row.specialOrder !== null || Object.values(row.banks).some((v) => v !== null)
+  ));
 }
 
 // ─── Totals ──────────────────────────────────────────────────────────────────

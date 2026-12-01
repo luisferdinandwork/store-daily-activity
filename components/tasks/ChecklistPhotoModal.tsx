@@ -10,6 +10,11 @@
 // IMPORTANT: emitChange runs in a useEffect that watches `drafts`, NOT inside
 // the setState updater. Calling parent setState from within a child setState
 // updater triggers React's "Cannot update a component while rendering" warning.
+// It also runs while the modal is CLOSED: an upload that finishes after the
+// user tapped "Tutup" must still reach the parent (it used to be dropped).
+//
+// Uploads show at once as a local preview with a spinner (`pending`), and
+// gallery picks upload up to UPLOAD_CONCURRENCY at a time.
 //
 // MOBILE NAV:  The fixed bottom nav is h-16 (4rem). The modal footer uses
 // pb-[calc(1rem+env(safe-area-inset-bottom))] inside its own padding so that
@@ -18,12 +23,24 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { useEffect, useRef, useState } from 'react';
-import { Camera, X, Loader2, Check, Trash2 } from 'lucide-react';
+import { Camera, X, Loader2, Check, Trash2, ImagePlus } from 'lucide-react';
 import { cn }    from '@/lib/utils';
 import { toast } from 'sonner';
 import CameraCapture from '@/components/shared/CameraCapture';
 import DocumentScanner from '@/components/shared/DocumentScanner';
 import { uploadTaskPhoto } from '@/lib/tasks-upload';
+import { RECEIPT_COMPRESS, compressImageFile } from '@/lib/image-compress';
+
+/** Gallery picks uploading at the same time. */
+const UPLOAD_CONCURRENCY = 3;
+
+/** A photo still being shrunk / uploaded — shown from a local object URL. */
+interface PendingPhoto {
+  id:      string;
+  preview: string;
+}
+
+const pendingId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 // ─── Bucket type (multi-mode) ────────────────────────────────────────────────
 
@@ -37,6 +54,8 @@ export interface PhotoBucket {
   initialPhotos: string[];
   /** Paper (receipt, Z-Report…): use the document scanner instead of the plain camera. */
   scan?:         boolean;
+  /** Also allow picking photos from the phone's gallery (several at once), next to the camera. */
+  gallery?:      boolean;
 }
 
 // ─── Props (discriminated by `buckets`) ──────────────────────────────────────
@@ -49,6 +68,8 @@ type CommonProps = {
   disabled?:    boolean;
   /** Use the document scanner for every bucket (a bucket's own `scan` wins). */
   scan?:        boolean;
+  /** Offer "Galeri" next to the camera for every bucket (a bucket's own `gallery` wins). */
+  gallery?:     boolean;
 };
 
 type SingleProps = CommonProps & {
@@ -86,7 +107,7 @@ export type ChecklistPhotoModalProps = SingleProps | MultiProps;
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
-  const { open, onClose, title, description, disabled, scan } = props;
+  const { open, onClose, title, description, disabled, scan, gallery } = props;
 
   const normalizedBuckets: PhotoBucket[] = (props.buckets ?? [{
     key:           '__single__',
@@ -95,12 +116,15 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
     min:           props.min!,
     max:           props.max!,
     initialPhotos: props.initialPhotos ?? [],
-  }]).map(b => ({ ...b, scan: b.scan ?? scan }));
+  }]).map(b => ({ ...b, scan: b.scan ?? scan, gallery: b.gallery ?? gallery }));
 
   const [drafts, setDrafts] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(normalizedBuckets.map(b => [b.key, b.initialPhotos])),
   );
-  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  // Per bucket: photos picked / shot that are still uploading. Not reset on open, so reopening
+  // the modal mid-upload still shows them.
+  const [pending, setPending] = useState<Record<string, PendingPhoto[]>>({});
+  const anyPending = Object.values(pending).some(list => list.length > 0);
 
   // Track whether drafts changed because of user action (vs. an open/reset).
   const userMutatedRef = useRef(false);
@@ -124,9 +148,9 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
 
   const isSingle = !props.buckets;
 
-  // Emit drafts to parent in an effect — NEVER inside a setState updater.
+  // Emit drafts to parent in an effect — NEVER inside a setState updater. Also while closed,
+  // so an upload that finishes after "Tutup" is not lost.
   useEffect(() => {
-    if (!open) return;
     if (!userMutatedRef.current) return;
     if (isSingle) {
       (props as SingleProps).onChange?.(drafts['__single__'] ?? []);
@@ -134,27 +158,65 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
       (props as MultiProps).onChangeMulti?.(drafts);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drafts, open]);
+  }, [drafts]);
 
   if (!open) return null;
 
-  async function handleCapture(bucket: PhotoBucket, file: File) {
-    if (disabled) return;
-    const current = drafts[bucket.key] ?? [];
-    if (current.length >= bucket.max) {
-      toast.error(`Maksimal ${bucket.max} foto`);
-      return;
-    }
-    setUploadingKey(bucket.key);
+  /** Slots left in a bucket, counting photos still uploading. */
+  const freeSlots = (bucket: PhotoBucket) =>
+    bucket.max - (drafts[bucket.key] ?? []).length - (pending[bucket.key] ?? []).length;
+
+  /** Shows the files at once as pending previews; returns them paired with their entries. */
+  function addPending(bucketKey: string, files: File[]): { file: File; item: PendingPhoto }[] {
+    const items = files.map(file => ({ file, item: { id: pendingId(), preview: URL.createObjectURL(file) } }));
+    setPending(p => ({ ...p, [bucketKey]: [...(p[bucketKey] ?? []), ...items.map(x => x.item)] }));
+    return items;
+  }
+
+  /** Shrinks (gallery only — the camera already does) and uploads one photo, then swaps preview → URL. */
+  async function uploadPending(bucket: PhotoBucket, file: File, item: PendingPhoto, shrink: boolean) {
     try {
-      const url = await uploadTaskPhoto(file, bucket.photoType);
+      const body = shrink ? await compressImageFile(file, RECEIPT_COMPRESS) : file;
+      const url = await uploadTaskPhoto(body, bucket.photoType);
       userMutatedRef.current = true;
       setDrafts(d => ({ ...d, [bucket.key]: [...(d[bucket.key] ?? []), url] }));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Upload gagal');
+      const msg = e instanceof Error ? e.message : 'Upload gagal';
+      toast.error(shrink && file.name ? `${file.name}: ${msg}` : msg);
     } finally {
-      setUploadingKey(null);
+      setPending(p => ({ ...p, [bucket.key]: (p[bucket.key] ?? []).filter(x => x.id !== item.id) }));
+      URL.revokeObjectURL(item.preview);
     }
+  }
+
+  async function handleCapture(bucket: PhotoBucket, file: File) {
+    if (disabled) return;
+    if (freeSlots(bucket) <= 0) {
+      toast.error(`Maksimal ${bucket.max} foto`);
+      return;
+    }
+    const [{ item }] = addPending(bucket.key, [file]);
+    await uploadPending(bucket, file, item, false);
+  }
+
+  // Gallery: several files at once, shown straight away, shrunk (phone photos are often 4–10 MB)
+  // and uploaded UPLOAD_CONCURRENCY at a time into the free slots; anything past `max` is left out.
+  async function handleGalleryFiles(bucket: PhotoBucket, files: File[]) {
+    if (disabled || files.length === 0) return;
+    const free = freeSlots(bucket);
+    if (free <= 0) {
+      toast.error(`Maksimal ${bucket.max} foto`);
+      return;
+    }
+    if (files.length > free) toast.warning(`Hanya ${free} foto pertama yang diupload (maksimal ${bucket.max} foto).`);
+
+    const queue = addPending(bucket.key, files.slice(0, free));
+    const worker = async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        await uploadPending(bucket, next.file, next.item, true);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, queue.length) }, worker));
   }
 
   function removeAt(bucketKey: string, idx: number) {
@@ -263,7 +325,7 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
             const current   = drafts[bucket.key] ?? [];
             const needed    = Math.max(0, bucket.min - current.length);
             const satisfied = current.length >= bucket.min;
-            const uploading = uploadingKey === bucket.key;
+            const waiting   = pending[bucket.key] ?? [];
 
             return (
               <BucketSection
@@ -272,16 +334,17 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
                 current={current}
                 needed={needed}
                 satisfied={satisfied}
-                uploading={uploading}
+                pending={waiting}
                 disabled={disabled}
                 showLabel={!isSingle}
                 onCapture={file => handleCapture(bucket, file)}
+                onPickFiles={files => handleGalleryFiles(bucket, files)}
                 onRemove={i => removeAt(bucket.key, i)}
               />
             );
           })}
 
-          {!disabled && hasAnyPhotos && hasClearHandler && (
+          {!disabled && hasAnyPhotos && hasClearHandler && !anyPending && (
             <button
               type="button"
               onClick={handleClearAll}
@@ -307,16 +370,16 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
             <button
               type="button"
               onClick={handleConfirm}
-              disabled={!allSatisfied || uploadingKey !== null}
+              disabled={!allSatisfied || anyPending}
               className={cn(
                 'flex-1 flex items-center justify-center gap-1.5 rounded-xl px-4 py-3 text-sm font-bold transition-all active:scale-[0.98]',
-                allSatisfied && uploadingKey === null
+                allSatisfied && !anyPending
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-secondary text-muted-foreground opacity-60 cursor-not-allowed',
               )}
             >
-              <Check className="h-4 w-4" strokeWidth={3} />
-              Konfirmasi
+              {anyPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" strokeWidth={3} />}
+              {anyPending ? 'Mengupload…' : 'Konfirmasi'}
             </button>
           </div>
         )}
@@ -328,20 +391,30 @@ export default function ChecklistPhotoModal(props: ChecklistPhotoModalProps) {
 // ─── Per-bucket section ──────────────────────────────────────────────────────
 
 function BucketSection({
-  bucket, current, needed, satisfied, uploading, disabled, showLabel,
-  onCapture, onRemove,
+  bucket, current, needed, satisfied, pending, disabled, showLabel,
+  onCapture, onPickFiles, onRemove,
 }: {
   bucket:    PhotoBucket;
   current:   string[];
   needed:    number;
   satisfied: boolean;
-  uploading: boolean;
+  /** Photos still uploading — drawn as previews with a spinner. */
+  pending:   PendingPhoto[];
   disabled?: boolean;
   showLabel: boolean;
   onCapture: (file: File) => void;
+  onPickFiles: (files: File[]) => void;
   onRemove:  (idx: number) => void;
 }) {
   const [cameraOpen, setCameraOpen] = useState(false);
+  const galleryInput = useRef<HTMLInputElement>(null);
+  const tileClass = (needsMore: boolean) => cn(
+    'flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed transition-colors',
+    'bg-secondary text-muted-foreground',
+    'hover:border-primary/40 hover:text-primary hover:bg-primary/5',
+    'disabled:opacity-50 disabled:cursor-not-allowed',
+    needsMore ? 'border-amber-300' : 'border-border',
+  );
 
   const countBadge = needed > 0 ? (
     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 flex-shrink-0">
@@ -403,31 +476,60 @@ function BucketSection({
           </div>
         ))}
 
-        {/* Add photo cell */}
-        {!disabled && current.length < bucket.max && (
+        {/* Still uploading: the picked photo itself, dimmed, with a spinner */}
+        {pending.map(p => (
+          <div
+            key={p.id}
+            className="relative aspect-square overflow-hidden rounded-xl border border-border bg-secondary"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.preview} alt="Mengupload foto" className="h-full w-full object-cover opacity-50" />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/20 text-white">
+              <Loader2 className="h-5 w-5 animate-spin" />
+              <span className="text-[9px] font-semibold">Mengupload…</span>
+            </div>
+          </div>
+        ))}
+
+        {/* Add photo cell — the camera / scanner, and (when allowed) the gallery beside it */}
+        {!disabled && current.length + pending.length < bucket.max && (
           <button
             type="button"
             onClick={() => setCameraOpen(true)}
-            disabled={uploading}
-            className={cn(
-              'flex aspect-square flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed transition-colors',
-              'bg-secondary text-muted-foreground',
-              'hover:border-primary/40 hover:text-primary hover:bg-primary/5',
-              'disabled:opacity-50 disabled:cursor-not-allowed',
-              satisfied ? 'border-border' : 'border-amber-300',
-            )}
+            className={tileClass(!satisfied && pending.length === 0)}
           >
-            {uploading ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <>
-                <Camera className="h-5 w-5" />
-                <span className="text-[10px] font-semibold">Tambah</span>
-              </>
-            )}
+            <Camera className="h-5 w-5" />
+            <span className="text-[10px] font-semibold">{bucket.gallery ? 'Kamera' : 'Tambah'}</span>
+          </button>
+        )}
+        {!disabled && bucket.gallery && current.length + pending.length < bucket.max && (
+          <button
+            type="button"
+            onClick={() => galleryInput.current?.click()}
+            className={tileClass(!satisfied && pending.length === 0)}
+          >
+            <ImagePlus className="h-5 w-5" />
+            <span className="text-[10px] font-semibold">Galeri</span>
           </button>
         )}
       </div>
+
+      {bucket.gallery && (
+        <input
+          ref={galleryInput}
+          type="file"
+          // image/* (not image/heic): iOS then hands over a JPEG, which every browser can show.
+          accept="image/*"
+          multiple
+          className="sr-only"
+          tabIndex={-1}
+          onChange={e => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = ''; // picking the same photo again still fires
+            onPickFiles(files);
+          }}
+        />
+      )}
 
       {/* Sub-label for multi-bucket mode */}
       {showLabel && (

@@ -386,6 +386,13 @@
       "when": 1796090984911,
       "tag": "0054_product_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796108887637,
+      "tag": "0055_store_closing_special_order",
+      "breakpoints": true
     }
   ]
 }

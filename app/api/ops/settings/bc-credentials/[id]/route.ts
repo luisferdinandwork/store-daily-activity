@@ -17,6 +17,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { businessCentralSettings } from '@/lib/db/schema';
 import { resolveItScope } from '@/lib/auth/it-scope';
+import { clearBinCredentialCache } from '@/lib/bc/bin-credentials';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -114,6 +115,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     .where(eq(businessCentralSettings.id, id))
     .returning();
 
+  clearBinCredentialCache();
   return NextResponse.json({ success: true, setting: serialize(updated) });
 }
 
@@ -131,6 +133,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   }
 
   await db.delete(businessCentralSettings).where(eq(businessCentralSettings.id, id));
+  clearBinCredentialCache();
 
   return NextResponse.json({ success: true });
 }

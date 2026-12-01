@@ -17,6 +17,7 @@ import { desc } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { businessCentralSettings } from '@/lib/db/schema';
 import { resolveItScope } from '@/lib/auth/it-scope';
+import { clearBinCredentialCache } from '@/lib/bc/bin-credentials';
 
 function maskSecret(value: string | null): string | null {
   if (!value) return value;
@@ -103,5 +104,6 @@ export async function POST(req: NextRequest) {
     })
     .returning();
 
+  clearBinCredentialCache();
   return NextResponse.json({ success: true, setting: serialize(created) });
 }

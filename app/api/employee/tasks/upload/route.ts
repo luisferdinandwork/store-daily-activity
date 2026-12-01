@@ -44,6 +44,7 @@ type PhotoType =
   | 'eod_edc_settlement_photo'
   | 'storefront_locked'
   | 'indodana_dashboard'
+  | 'special_order_receipt'
 
   // Serah Terima — optional proof photo when resolving a board item (Done or On Hold)
   | 'serah_terima'
@@ -86,6 +87,7 @@ const PHOTO_FOLDER: Record<PhotoType, string> = {
   eod_edc_settlement_photo: 'store-closing/eod-edc-settlement',
   storefront_locked: 'store-closing/storefront-locked',
   indodana_dashboard: 'store-closing/indodana-dashboard',
+  special_order_receipt: 'store-closing/special-order',
 
   // Serah Terima proof photo
   serah_terima: 'serah-terima/proof',
@@ -123,6 +125,8 @@ const PHOTO_LIMITS: Record<PhotoType, number> = {
   eod_edc_settlement_photo: 1,
   storefront_locked: 1,
   indodana_dashboard: 1,
+  // SPECIAL_ORDER_PHOTO_MAX in lib/store-closing-special-order.ts
+  special_order_receipt: 5,
 
   serah_terima: 1,
 

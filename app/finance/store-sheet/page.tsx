@@ -4,7 +4,7 @@
 // Finance · Daily Report All Store
 //
 // Pick a store first; then every day of the period for that store, laid out like Finance's
-// Excel: Setoran cash (Harus Disetor / Sales Cash / Tidak Disetor / Setoran Tunai / Catatan),
+// Excel: Setoran cash (Harus Disetor / Sales Cash / Tidak Disetor (Spesial Order) / Setoran Tunai / Catatan),
 // then BCA, Mandiri, BRI, OCBC and Indodana — one total each — and OP/ME/VOUCHER. Clicking a row
 // opens that day's detail (components/finance/store-sheet/DayDetailPanel.tsx): who submitted the
 // Setoran and the Store Closing, each bank's total, the proof photos. The sheet itself is
@@ -201,10 +201,11 @@ export default function FinanceStoreSheetPage() {
                 pagi berikutnya (<span className="font-semibold">Tanggal Setoran</span>).
               </p>
               <p>
-                Sales Cash = uang diterima · Harus Disetor = uang diterima + sisa kemarin · Tidak Disetor = Harus Disetor − Setoran
-                Tunai. Hari tanpa setoran menampilkan <span className="font-semibold italic text-slate-400">sisa terakhir</span> (miring,
-                abu-abu) yang masih dibawa sampai setoran berikutnya. Total Sales = Sales Cash + semua bank + OP/ME/VOUCHER; setoran yang
-                masih draft belum dihitung.
+                Sales Cash = uang diterima · Harus Disetor = uang diterima + sisa kemarin · Tidak Disetor (Spesial Order) = nominal
+                Special Order dari Store Closing hari itu (tidak masuk Total Sales). Hari tanpa setoran menampilkan{' '}
+                <span className="font-semibold italic text-slate-400">sisa terakhir</span> (miring, abu-abu) di Harus Disetor yang masih
+                dibawa sampai setoran berikutnya. Total Sales = Sales Cash + semua bank + OP/ME/VOUCHER; setoran yang masih draft belum
+                dihitung.
               </p>
             </div>
           </>

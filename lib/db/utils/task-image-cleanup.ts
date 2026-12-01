@@ -62,7 +62,7 @@ const SIMPLE_TARGETS: SimpleTarget[] = [
   {
     table: 'store_closing_tasks',
     dateColumn: 'date',
-    photoColumns: ['eod_edc_settlement_photo', 'storefront_locked_photo', 'indodana_dashboard_photo'],
+    photoColumns: ['eod_edc_settlement_photo', 'storefront_locked_photo', 'indodana_dashboard_photo', 'special_order_photos'],
   },
   { table: 'grooming_tasks', dateColumn: 'date', photoColumns: ['selfie_photos'] },
 ];

@@ -241,6 +241,14 @@ function ClosingSection({ closing, detail, onOpenPhoto }: { closing: DayClosingD
 
           <EdcTable closing={closing} />
 
+          {/* Special Order — the Daily Report's "Tidak Disetor (Spesial Order)" column. Not in Total Sales. */}
+          <div className="flex items-center justify-between rounded-md border border-slate-200 px-2 py-1.5 text-sm">
+            <span className="font-medium text-slate-800">Tidak Disetor (Spesial Order)</span>
+            <span className="font-semibold tabular-nums text-slate-900">
+              {closing.specialOrder === null ? <span className="text-slate-300">–</span> : num(closing.specialOrder)}
+            </span>
+          </div>
+
           <div className="flex flex-wrap gap-4">
             {closing.zReportPhoto ? (
               <Thumb photo={closing.zReportPhoto} onOpen={() => onOpenPhoto(closing.zReportPhoto!.key)} />
@@ -252,6 +260,12 @@ function ClosingSection({ closing, detail, onOpenPhoto }: { closing: DayClosingD
             ) : closing.banks.indodana !== null ? (
               <MissingPhoto label="Dashboard Indodana" note="Tidak dilampirkan" />
             ) : null}
+            {closing.specialOrderPhotos.map((p) => (
+              <Thumb key={p.key} photo={p} onOpen={() => onOpenPhoto(p.key)} />
+            ))}
+            {closing.specialOrderPhotos.length === 0 && (closing.specialOrder ?? 0) > 0 && (
+              <MissingPhoto label="Struk Special Order" note="Tidak dilampirkan" />
+            )}
           </div>
         </div>
       )}
@@ -356,7 +370,11 @@ export default function DayDetailPanel({
 
   // Every photo of the day, in the order they are drawn — the lightbox steps through them.
   const photos = detail
-    ? [...(detail.setoran?.photos ?? []), ...[detail.closing?.zReportPhoto, detail.closing?.indodanaPhoto].filter((p): p is DetailPhoto => Boolean(p))]
+    ? [
+        ...(detail.setoran?.photos ?? []),
+        ...[detail.closing?.zReportPhoto, detail.closing?.indodanaPhoto].filter((p): p is DetailPhoto => Boolean(p)),
+        ...(detail.closing?.specialOrderPhotos ?? []),
+      ]
     : [];
   const openPhoto = (photoKey: string) => setLightbox(Math.max(0, photos.findIndex((p) => p.key === photoKey)));
 

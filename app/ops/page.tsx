@@ -5,10 +5,12 @@
 // (components/ops/mobile/DashboardMobile.tsx) below `md`.
 //
 //   /api/ops/dashboard          today's Attendance Rate + Completion Rate, every store's figure
+//   /api/ops/dashboard/performance  (PerformanceCard) the month's BC sales vs targets
 //   /api/ops/dashboard/queues   what is waiting on Ops, longest first: petty cash, issues,
 //                               transfer orders — and, for Ops HO / IT only, store visits
 //
-// Top to bottom: the stores that need attention today, the trend, approvals & reviews,
+// Top to bottom: the stores that need attention today, the trend, the performance target,
+// approvals & reviews,
 // transfer orders, and (HO) the stores that still need a visit this week.
 
 import { useCallback, useEffect } from 'react';
@@ -17,6 +19,7 @@ import { useApi } from '@/lib/client/use-api';
 import OpsPageHeader from '@/components/ops/layout/OpsPageHeader';
 import DashboardMobile from '@/components/ops/mobile/DashboardMobile';
 import TrendChart from '@/components/ops/dashboard/TrendChart';
+import PerformanceCard from '@/components/ops/dashboard/PerformanceCard';
 import TodayCards from '@/components/ops/dashboard/TodayCards';
 import { IssueQueue, PettyCashQueue, TransferAverage, VisitQueue } from '@/components/ops/dashboard/QueueWidgets';
 import { SectionHeading } from '@/components/ops/dashboard/widgets';
@@ -119,6 +122,9 @@ export default function OpsDashboardPage() {
 
           {/* ── Trend: task completion + attendance over a period ─────────── */}
           <TrendChart />
+
+          {/* ── Performance target: BC sales vs the month's targets ───────── */}
+          <PerformanceCard />
 
           {/* ── Waiting for Ops to approve / review ──────────────────────── */}
           <section>

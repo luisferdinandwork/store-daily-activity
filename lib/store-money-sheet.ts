@@ -3,16 +3,19 @@
 //
 // One store, one row per SALES day, laid out like the Excel Finance keeps:
 //   Kode · Store · Total Sales · Tanggal Sales · Tanggal Setoran
-//   Jumlah Yang Harus Disetor · Jumlah Sales Cash· Jumlah Yang Tidak Disetor · Jumlah Setoran Tunai · Catatan
+//   Jumlah Yang Harus Disetor · Jumlah Sales Cash · Jumlah Yang Tidak Disetor (Spesial Order) · Jumlah Setoran Tunai · Catatan
 //   BCA · Mandiri · BRI · OCBC · Indodana — one column each, the bank's Total (QRIS + Debit + Credit
 //   are added up; the split is not shown)
 //   OP/ME/VOUCHER
 // The cash columns come from the Setoran filed the morning after (lib/store-closing-money.ts):
 //   Harus Disetor = Wajib disetor (Uang diterima + Sisa kemarin) · Sales Cash = Uang diterima ·
-//   Tidak Disetor = Sisa (Wajib disetor − Disetor, carried to the next setoran) · Setoran Tunai = Disetor.
-// A day without a setoran (a gap, or the days after the last one) is not empty: its Harus Disetor and
-// Tidak Disetor show the Sisa still being carried, exactly like the Excel's running balance — shown
-// muted so it is not mistaken for a submitted figure.
+//   Setoran Tunai = Disetor.
+// Jumlah Yang Tidak Disetor (Spesial Order) = the Special Order money typed at the sales day's Store
+// Closing (2026-12-01, by request — the column used to show the setoran's Sisa; the Sisa is still in
+// Harus Disetor of the next day and in the row's detail panel).
+// A day without a setoran (a gap, or the days after the last one) is not empty: its Harus Disetor
+// shows the Sisa still being carried, exactly like the Excel's running balance — shown muted so it is
+// not mistaken for a submitted figure.
 
 import { EDC_BANKS, OP_ME_VOUCHER_LABEL } from '@/lib/store-closing-edc';
 import { shiftDate } from '@/lib/finance/dates';
@@ -86,7 +89,7 @@ export interface SheetColumn {
   kind: SheetKind;
   /** Bold figures (worked-out totals). */
   strong?: boolean;
-  /** The total line adds this column up. Running balances (Harus Disetor, Tidak Disetor) are left out. */
+  /** The total line adds this column up. Running balances (Harus Disetor) are left out. */
   sum?: boolean;
   /** The row's value is a carried Sisa, not something submitted that day — drawn muted. */
   derived?: (row: SheetRow) => boolean;
@@ -137,10 +140,9 @@ const CASH: SheetColumn[] = [
     value: (r) => setoranOf(r)?.received ?? null,
   },
   {
-    id: 'tidakDisetor', head: 'Jumlah Yang Tidak Disetor', width: 190, kind: 'money',
-    title: 'Sisa = Wajib disetor − Disetor; dibawa ke setoran berikutnya. Hari tanpa setoran: sisa terakhir.',
-    derived: carriedOnly,
-    value: (r) => setoranOf(r)?.unpaid ?? r.carried,
+    id: 'tidakDisetor', head: 'Jumlah Yang Tidak Disetor (Spesial Order)', width: 236, kind: 'money', sum: true,
+    title: 'Nominal Special Order yang diisi toko di Store Closing hari itu',
+    value: (r) => r.data?.specialOrder ?? null,
   },
   {
     id: 'setoranTunai', head: 'Jumlah Setoran Tunai', width: 160, kind: 'money', sum: true,

@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   Check, CloudOff, Save, Lock, Receipt, LayoutDashboard,
-  AlertTriangle, CheckCircle2, ChevronDown, PauseCircle, StickyNote,
+  AlertTriangle, CheckCircle2, ChevronDown, PauseCircle, StickyNote, ShoppingBag,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TONES } from '@/lib/status-theme';
@@ -19,7 +19,7 @@ import { toast } from 'sonner';
 import { useAutoSave } from '@/lib/hooks/useAutoSave';
 import { TaskDateCard, TaskHeader, TaskSubmitBar, SaveIndicator, shiftLabel } from '@/components/employee/tasks';
 import {
-  ActionButton, AmountField, BottomSheet, CheckRow, EmptyState, ListGroup, Notice, NotesField, PageBody, PhotoRow, Section,
+  ActionButton, AmountField, BottomSheet, CheckRow, EmptyState, ListGroup, Notice, NotesField, PageBody, PhotoRow, PhotoSetRow, Section,
   SkeletonBlocks, TaskReviewNotices,
 } from '@/components/employee/ui';
 import ChecklistPhotoModal from '@/components/tasks/ChecklistPhotoModal';
@@ -41,6 +41,11 @@ import {
   type EdcEntryLike,
   type EdcMethod,
 } from '@/lib/store-closing-edc';
+import {
+  SPECIAL_ORDER_PHOTO_LABEL,
+  SPECIAL_ORDER_PHOTO_MAX,
+  specialOrderPhotoRequired,
+} from '@/lib/store-closing-special-order';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -76,6 +81,9 @@ interface StoreClosingData {
   /** Cash sales of the day — the next morning's Setoran picks it up as "Jumlah Sales Cash". */
   salesCashAmount:         number | null;
   indodanaDashboardPhoto:  string | null;
+  /** Special Order money of the day (always on the page) + its receipt photos. */
+  specialOrderAmount:      number | null;
+  specialOrderPhotos:      string[];
   openStatementDecision:   OpenStatementDecision | null;
   openStatementHoldReason: string | null;
   /** The On Hold category picked from IT's list, and its name as it was when submitted. */
@@ -314,6 +322,7 @@ export default function StoreClosingDetailPage() {
   const [eodEdcSettlementModalOpen, setEodEdcSettlementModalOpen] = useState(false);
   const [storefrontLockedModalOpen, setStorefrontLockedModalOpen] = useState(false);
   const [indodanaModalOpen,         setIndodanaModalOpen]         = useState(false);
+  const [specialOrderModalOpen,     setSpecialOrderModalOpen]     = useState(false);
   // "Post Statement" shows the EDC table for a last look before it is submitted.
   const [confirmOpen,               setConfirmOpen]               = useState(false);
 
@@ -329,6 +338,9 @@ export default function StoreClosingDetailPage() {
   const [salesCash,             setSalesCash]             = useState('');
   const [indodanaPhoto,        setIndodanaPhoto]         = useState<string | null>(null);
   const [edcSummaryNotes,       setEdcSummaryNotes]       = useState('');
+  // Special Order: digits of the amount + its receipt photos (optional; photos a must once above Rp 0).
+  const [specialOrder,          setSpecialOrder]          = useState('');
+  const [specialOrderPhotos,    setSpecialOrderPhotos]    = useState<string[]>([]);
   // EDC cells this page has edited (what the auto-save sends — see saveEdcAmounts).
   const edcEdited = useRef(new Set<string>());
   const [openStatementDecision, setOpenStatementDecision] = useState<OpenStatementDecision | null>(null);
@@ -360,6 +372,8 @@ export default function StoreClosingDetailPage() {
         setSalesCash(d.salesCashAmount == null ? '' : String(d.salesCashAmount));
         setIndodanaPhoto(d.indodanaDashboardPhoto ?? null);
         setEdcSummaryNotes(d.edcSummaryNotes ?? '');
+        setSpecialOrder(d.specialOrderAmount == null ? '' : String(d.specialOrderAmount));
+        setSpecialOrderPhotos(Array.isArray(d.specialOrderPhotos) ? d.specialOrderPhotos : []);
         setOpenStatementDecision(d.openStatementDecision ?? null);
         setHoldReason(d.openStatementHoldReason ?? '');
         setHoldCategoryId(d.openStatementHoldCategoryId ?? null);
@@ -467,6 +481,18 @@ export default function StoreClosingDetailPage() {
     autoSave({ indodanaDashboardPhoto: next }, { immediate: true });
   }
 
+  function handleSpecialOrder(digits: string) {
+    const clean = cleanEdcDigits(digits);
+    setSpecialOrder(clean);
+    autoSave({ specialOrderAmount: edcDigitsToAmount(clean) });
+  }
+
+  function syncSpecialOrderPhotos(photos: string[]) {
+    const next = Array.isArray(photos) ? photos : [];
+    setSpecialOrderPhotos(next);
+    autoSave({ specialOrderPhotos: next }, { immediate: true });
+  }
+
   function handleOpenStatementDecision(v: OpenStatementDecision) {
     setOpenStatementDecision(v);
     if (v !== 'on_hold') { setHoldReason(''); setHoldCategoryId(null); }
@@ -521,6 +547,9 @@ export default function StoreClosingDetailPage() {
                 edcSummaryNotes: edcSummaryNotes || undefined,
               }
             : {}),
+          // Special Order is always part of the closing.
+          specialOrderAmount: edcDigitsToAmount(specialOrder),
+          specialOrderPhotos,
           openStatementDecision,
           openStatementHoldReason: holdReason || undefined,
           openStatementHoldCategoryId: openStatementDecision === 'on_hold' ? holdCategoryId : null,
@@ -593,6 +622,12 @@ export default function StoreClosingDetailPage() {
         const indodanaRequired = moneyOn && edcSummary.banks.some(b => b.dashboardPhoto && b.total > 0);
         const indodanaPhotoSatisfied = !indodanaRequired || !!indodanaPhoto || openStatementDecision === 'on_hold';
 
+        // Special Order: optional; once above Rp 0 at least one receipt photo is a must (On Hold
+        // goes through without it — same rule as the server).
+        const specialOrderRequired = specialOrderPhotoRequired(edcDigitsToAmount(specialOrder));
+        const specialOrderPhotoSatisfied =
+          !specialOrderRequired || specialOrderPhotos.length > 0 || openStatementDecision === 'on_hold';
+
         // On Hold becomes an issue for Ops / IT / Finance — the reason is a must, and so is a
         // category once IT has set some up.
         const holdCategoryMissing = openStatementDecision === 'on_hold'
@@ -609,6 +644,7 @@ export default function StoreClosingDetailPage() {
           evidencePhotoSatisfied &&
           storefrontLockedSatisfied &&
           indodanaPhotoSatisfied &&
+          specialOrderPhotoSatisfied &&
           !!openStatementDecision &&
           openStmtSatisfied &&
           !holdCategoryMissing &&
@@ -622,6 +658,7 @@ export default function StoreClosingDetailPage() {
           if (!evidencePhotoSatisfied) return 'Upload foto Z-Report & EDC Settlement.';
           if (!storefrontLockedSatisfied) return 'Upload foto storefront terkunci.';
           if (!indodanaPhotoSatisfied) return `Upload ${INDODANA_PHOTO_LABEL} — ada transaksi Indodana.`;
+          if (!specialOrderPhotoSatisfied) return `Upload ${SPECIAL_ORDER_PHOTO_LABEL} — ada Special Order.`;
           if (!openStatementDecision) return 'Pilih status Open Statement.';
           if (holdCategoryMissing) return holdCategoryMissing;
           if (holdReasonMissing) return holdReasonMissing;
@@ -768,6 +805,44 @@ export default function StoreClosingDetailPage() {
                     </Section>
                     )}
 
+                    <Section title={nextTitle('Special Order')}>
+                      <div className="space-y-3">
+                        <AmountField
+                          label="Total Special Order hari ini"
+                          value={specialOrder}
+                          onChange={handleSpecialOrder}
+                          disabled={dis}
+                          placeholder="0"
+                          hint="Opsional. Kosongkan atau isi 0 bila tidak ada Special Order — foto struk tidak perlu."
+                        />
+                        <ListGroup>
+                          {/* Required (red "Wajib") once there is a Special Order; with none the row is greyed,
+                              unless photos are already in (so they can still be removed). */}
+                          <PhotoSetRow
+                            title={SPECIAL_ORDER_PHOTO_LABEL}
+                            hint={
+                              specialOrderRequired
+                                ? `Ada Special Order — upload minimal 1 struk (maks. ${SPECIAL_ORDER_PHOTO_MAX})`
+                                : specialOrderPhotos.length
+                                  ? 'Tidak wajib (tidak ada Special Order)'
+                                  : 'Tidak ada Special Order, foto tidak diperlukan'
+                            }
+                            photos={specialOrderPhotos}
+                            required={specialOrderRequired ? 1 : 0}
+                            max={SPECIAL_ORDER_PHOTO_MAX}
+                            onClick={() => setSpecialOrderModalOpen(true)}
+                            disabled={dis || (!specialOrderRequired && specialOrderPhotos.length === 0)}
+                            icon={<ShoppingBag className="h-4 w-4" />}
+                            badge={
+                              specialOrderRequired
+                                ? { label: 'Wajib', tone: 'danger', icon: AlertTriangle }
+                                : { label: 'Tidak perlu', tone: 'neutral' }
+                            }
+                          />
+                        </ListGroup>
+                      </div>
+                    </Section>
+
                     <Section title={nextTitle('EDC Settlement')}>
                       <ListGroup>
                         <CheckRow
@@ -912,6 +987,17 @@ export default function StoreClosingDetailPage() {
               }
             >
               <EdcConfirmTable summary={edcSummary} indodanaPhoto={indodanaPhoto} salesCash={edcDigitsToAmount(salesCash)} />
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm">
+                <span className="text-muted-foreground">Special Order</span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {edcDigitsToAmount(specialOrder) == null
+                    ? '—'
+                    : `Rp ${Number(edcDigitsToAmount(specialOrder)).toLocaleString('id-ID')}`}
+                  {specialOrderPhotos.length > 0 && (
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">· {specialOrderPhotos.length} foto</span>
+                  )}
+                </span>
+              </div>
             </BottomSheet>
             )}
 
@@ -932,6 +1018,24 @@ export default function StoreClosingDetailPage() {
               disabled={dis}
             />
             )}
+
+            {/* Special Order receipts — paper, so the document scanner, or from the gallery; several allowed */}
+            <ChecklistPhotoModal
+              open={specialOrderModalOpen}
+              onClose={() => setSpecialOrderModalOpen(false)}
+              title={SPECIAL_ORDER_PHOTO_LABEL}
+              description={`Foto struk Special Order hari ini dengan kamera, atau pilih dari galeri (1–${SPECIAL_ORDER_PHOTO_MAX} foto).`}
+              photoType="special_order_receipt"
+              scan
+              gallery
+              min={1}
+              max={SPECIAL_ORDER_PHOTO_MAX}
+              initialPhotos={specialOrderPhotos}
+              onConfirm={syncSpecialOrderPhotos}
+              onChange={syncSpecialOrderPhotos}
+              onClear={() => syncSpecialOrderPhotos([])}
+              disabled={dis}
+            />
 
             {/* Storefront locked photo modal */}
             <ChecklistPhotoModal

@@ -33,14 +33,14 @@ export type StoreActualsResult = {
   storeActualTransactionCount: number;
 };
 
-function normalizeSalesAmount(
+export function normalizeSalesAmount(
   entry: BusinessCentralSalesEntry & { total?: number },
 ) {
   const amount = entry.totalRoundedAmt ?? entry.total ?? 0;
   return Math.abs(Number(amount || 0));
 }
 
-function normalizeEntryDate(date: number | string): string {
+export function normalizeEntryDate(date: number | string): string {
   if (typeof date === "number") {
     // Excel serial date fallback (kept for parity with employee-performance.ts).
     const excelEpoch = new Date(Date.UTC(1899, 11, 30));
@@ -50,7 +50,7 @@ function normalizeEntryDate(date: number | string): string {
   return date.slice(0, 10);
 }
 
-function getTransactionKey(entry: BusinessCentralSalesEntry) {
+export function getTransactionKey(entry: BusinessCentralSalesEntry) {
   const date = normalizeEntryDate(entry.date);
   const terminal = entry.posTerminalNo ?? "";
   const transaction = entry.transactionNo ?? "";

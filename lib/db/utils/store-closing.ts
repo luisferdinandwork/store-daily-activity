@@ -90,6 +90,12 @@ import {
   type EdcEntryInput,
   type EdcEntryLike,
 } from '@/lib/store-closing-edc';
+import {
+  SPECIAL_ORDER_PHOTO_REQUIRED_MESSAGE,
+  parseSpecialOrderPhotos,
+  specialOrderPhotoRequired,
+  specialOrderPhotosValue,
+} from '@/lib/store-closing-special-order';
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -131,6 +137,11 @@ export interface SubmitStoreClosingInput {
   /** Photo of the Indodana dashboard — required once Indodana has an amount. */
   indodanaDashboardPhoto: string | null;
 
+  /** Special Order money of the day in Rupiah; null = blank. Not behind the switch. */
+  specialOrderAmount?: number | null;
+  /** Special Order receipt photos — at least one once the amount is above Rp 0. Untrusted. */
+  specialOrderPhotos?: string[] | null;
+
   /** Required evidence: photo of the Z-Report and EDC settlement together. */
   eodEdcSettlementPhoto: string | null;
   /** Required evidence: photo of the storefront locked (rolling door / pintu). */
@@ -155,6 +166,9 @@ export interface AutoSaveStoreClosingPatch {
   opMeVoucherAmount?: number | null;
   salesCashAmount?: number | null;
   indodanaDashboardPhoto?: string | null;
+  specialOrderAmount?: number | null;
+  /** The whole list (replaces what is stored). */
+  specialOrderPhotos?: string[] | null;
   eodEdcSettlementPhoto?: string | null;
   storefrontLockedPhoto?: string | null;
   openStatementDecision?: StoreClosingOpenStatementDecision | null;
@@ -661,6 +675,24 @@ export async function autoSaveStoreClosing(
       }
     }
 
+    // Special Order — always part of the closing (not behind the switch).
+    if ('specialOrderAmount' in input.patch) {
+      const parsed = parseEdcAmount(input.patch.specialOrderAmount);
+      if (!parsed.ok) return { success: false, error: parsed.error };
+      update.specialOrderAmount = parsed.value === null ? null : String(parsed.value);
+    }
+
+    if ('specialOrderPhotos' in input.patch) {
+      const photos = specialOrderPhotosValue(input.patch.specialOrderPhotos);
+      if (!photos.ok) return { success: false, error: photos.error };
+      update.specialOrderPhotos = photos.value;
+    }
+
+    if ('specialOrderAmount' in input.patch || 'specialOrderPhotos' in input.patch) {
+      update.specialOrderBy = input.userId;
+      update.specialOrderAt = now;
+    }
+
     if ('eodEdcSettlementPhoto' in input.patch) {
       update.eodEdcSettlementPhoto = input.patch.eodEdcSettlementPhoto ?? null;
       update.eodEdcSettlementPhotoBy = input.userId;
@@ -815,6 +847,26 @@ export async function submitStoreClosing(
       };
     }
 
+    // Special Order: optional; once there is one (amount above Rp 0) its receipt photo is a must
+    // — an On Hold report is let through, like Indodana. A client that sends neither field (a tab
+    // opened before Special Order existed) keeps what the row already has.
+    const specialOrderSent = input.specialOrderAmount !== undefined || input.specialOrderPhotos !== undefined;
+    const specialOrderAmount = parseEdcAmount(
+      specialOrderSent ? input.specialOrderAmount : existing.specialOrderAmount,
+    );
+    if (!specialOrderAmount.ok) return { success: false, error: `Special Order: ${specialOrderAmount.error}` };
+    const specialOrderPhotos = specialOrderPhotosValue(
+      specialOrderSent ? input.specialOrderPhotos ?? null : parseSpecialOrderPhotos(existing.specialOrderPhotos),
+    );
+    if (!specialOrderPhotos.ok) return { success: false, error: specialOrderPhotos.error };
+    if (
+      input.openStatementDecision !== 'on_hold' &&
+      specialOrderPhotos.count === 0 &&
+      specialOrderPhotoRequired(specialOrderAmount.value)
+    ) {
+      return { success: false, error: SPECIAL_ORDER_PHOTO_REQUIRED_MESSAGE };
+    }
+
     const now = new Date();
     const sideBySidePhoto = input.eodEdcSettlementPhoto?.trim() ?? null;
     const storefrontLockedPhoto = input.storefrontLockedPhoto?.trim() ?? null;
@@ -863,6 +915,15 @@ export async function submitStoreClosing(
             salesCashAmount: edc.salesCash === null ? null : String(edc.salesCash),
             indodanaDashboardPhoto: indodanaPhoto,
             indodanaDashboardPhotoAt: indodanaPhoto ? now : null,
+          }
+        : {}),
+
+      ...(specialOrderSent
+        ? {
+            specialOrderAmount: specialOrderAmount.value === null ? null : String(specialOrderAmount.value),
+            specialOrderPhotos: specialOrderPhotos.value,
+            specialOrderBy: input.userId,
+            specialOrderAt: now,
           }
         : {}),
 

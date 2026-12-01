@@ -190,24 +190,33 @@ function CheckLine({ done, label }: { done: boolean; label: string }) {
 // ─── Photo stage ─────────────────────────────────────────────────────────────
 
 function PhotoStage({ row }: { row: StoreClosingRow }) {
+  const specialOrderPhotos = row.specialOrderPhotos ?? [];
   const photos = [
     { key: 'zreport', label: ZREPORT_LABEL, url: row.zReportPhoto, at: row.photoAt },
     { key: 'indodana', label: INDODANA_PHOTO_LABEL, url: row.indodanaPhoto, at: null },
+    // One tab per Special Order receipt — only those that exist (it is optional).
+    ...specialOrderPhotos.map((url, i) => ({
+      key: `special-order-${i}`,
+      label: specialOrderPhotos.length > 1 ? `Special Order ${i + 1}` : 'Special Order',
+      url,
+      at: null,
+    })),
   ];
   const [pick, setPick] = useState(0);
-  const current = photos[pick];
+  // The Special Order tabs vary per store — never point past the end when ‹ › moves to another row.
+  const current = photos[Math.min(pick, photos.length - 1)];
 
   return (
     <div className="flex min-h-0 flex-col bg-slate-900">
-      <div className="flex shrink-0 gap-1 border-b border-slate-700 p-2">
+      <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-slate-700 p-2">
         {photos.map((p, i) => (
           <button
             key={p.key}
             type="button"
             onClick={() => setPick(i)}
             className={cn(
-              'rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition',
-              i === pick ? 'bg-white text-slate-900' : 'text-slate-300 hover:bg-slate-800',
+              'shrink-0 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition',
+              current === p ? 'bg-white text-slate-900' : 'text-slate-300 hover:bg-slate-800',
             )}
           >
             {p.label}
@@ -366,6 +375,12 @@ export function StoreClosingDetailModal({
               <dl className="mt-2 divide-y divide-slate-100">
                 <Field label="Sales Cash">
                   {row.salesCash != null ? num(row.salesCash) : <span className="font-normal text-slate-400">Belum diisi</span>}
+                </Field>
+                <Field label="Special Order">
+                  {row.specialOrder != null ? num(row.specialOrder) : <span className="font-normal text-slate-400">Tidak diisi</span>}
+                  {(row.specialOrderPhotos?.length ?? 0) > 0 && (
+                    <span className="ml-1 font-normal text-slate-500">· {row.specialOrderPhotos!.length} foto struk</span>
+                  )}
                 </Field>
                 {sales.hasData && (
                   <Field label="Total Sales">

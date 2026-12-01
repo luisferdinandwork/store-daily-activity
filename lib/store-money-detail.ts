@@ -79,6 +79,10 @@ export interface DayClosingDetail {
   zReportPhoto: DetailPhoto | null;
   /** Dashboard Indodana (optional for the store). */
   indodanaPhoto: DetailPhoto | null;
+  /** Special Order money of the day; null = not filled in. Shown as "Tidak Disetor (Spesial Order)". */
+  specialOrder: number | null;
+  /** Special Order receipt photos (optional; a must once there is a Special Order). */
+  specialOrderPhotos: DetailPhoto[];
 }
 
 export interface StoreDayDetail {

@@ -3,6 +3,8 @@ import { config } from 'dotenv';
 config({ path: '.env.local' });
 config({ path: '.env' });
 
+import { inArray } from 'drizzle-orm';
+
 import { db } from '@/lib/db';
 import { businessCentralSettings } from '@/lib/db/schema';
 
@@ -50,7 +52,9 @@ export async function seedBusinessCentralSettings() {
     );
   }
 
-  await db.delete(businessCentralSettings);
+  // Only the feeds seeded here are replaced — rows IT added on /it/bc-credentials for other codes
+  // (e.g. the Bin API `bin_check` / `bin_list`) are kept.
+  await db.delete(businessCentralSettings).where(inArray(businessCentralSettings.code, SETTINGS.map((s) => s.code)));
 
   await db.insert(businessCentralSettings).values(
     SETTINGS.map((s) => ({

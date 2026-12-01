@@ -2,12 +2,13 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Server-side only: the Business Central reads behind the monthly bin round (lib/bin-round.ts). Two sources:
 //
-//   • the BIN LIST has its own endpoint: BC_API_BIN_LIST_URL (the full `…/ppBinContentsAPI` URL; a query string
-//     pasted with it is ignored). Login = BC_API_BIN_LIST_USERNAME / _PASSWORD, or else the Cek Bin login below.
-//   • the SCAN RESULTS use the staff Cek Bin API (BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD,
-//     see lib/bc/bin-content-check.ts → resolveBinCheckConfig).
+//   • the BIN LIST has its own endpoint (the full `…/ppBinContentsAPI` URL; a query string pasted with it is
+//     ignored): IT → System → BC Credentials, the active row with code `bin_list` (own login), else the env var
+//     BC_API_BIN_LIST_URL with login BC_API_BIN_LIST_USERNAME / _PASSWORD, or else the Cek Bin login below.
+//   • the SCAN RESULTS use the staff Cek Bin API (IT's `bin_check` row, else BC_API_BIN_BASE_URL /
+//     BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD — see lib/bc/bin-content-check.ts → getBinCheckConfig).
 //
-// Every address lives only in `.env.local` (never in code — the repo is shared).
+// Every address lives in the DB or `.env.local` (never in code — the repo is shared).
 //
 //   fetchStoreBinList        ppBinContentsAPI of ONE location: every bin the store has (one row per bin × item —
 //                            FF001 ≈ 15 000 rows / 318 bins), grouped to one entry per bin. Slow (10–90 s on UAT),
@@ -20,7 +21,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { fetchAllBusinessCentralRows } from '@/lib/bc/client';
-import { resolveBinCheckConfig } from '@/lib/bc/bin-content-check';
+import { getBinCheckConfig } from '@/lib/bc/bin-content-check';
+import { getStoredBinSettings } from '@/lib/bc/bin-credentials';
+import { BIN_LIST_SETTINGS_CODE } from '@/lib/bc-credential-presets';
 import type { ResolvedBusinessCentralSettings } from '@/lib/performance/business-central-settings';
 import { addDaysKey, isDayKey, jakartaTodayKey } from '@/lib/day-bucket';
 import { normalizeBinCode, type BcFeedState } from '@/lib/bin-round';
@@ -70,7 +73,7 @@ interface BinListConfig {
   settings: ResolvedBusinessCentralSettings;
 }
 
-/** Read per call, so editing `.env.local` + restarting is all it takes. Null = not set up. */
+/** The env-only login (part of getBinListConfig's fallback). Null = not set up in env. */
 export function resolveBinListConfig(env: NodeJS.ProcessEnv = process.env): BinListConfig | null {
   const clean = (v: string | undefined) => v?.trim() || '';
   const endpoint = normalizeBinListEndpoint(clean(env.BC_API_BIN_LIST_URL));
@@ -78,6 +81,24 @@ export function resolveBinListConfig(env: NodeJS.ProcessEnv = process.env): BinL
   const password = clean(env.BC_API_BIN_LIST_PASSWORD) || clean(env.BC_API_BIN_PASSWORD);
   if (!endpoint || !username || !password) return null;
   return { endpoint, settings: { apiUrl: endpoint, authType: 'basic', username, password, source: 'env' } };
+}
+
+/**
+ * The bin-list endpoint + login: IT's stored `bin_list` row first, else the env (resolveBinListConfig), else the
+ * env URL with the Cek Bin login (which may itself be stored by IT). Null = not set up.
+ */
+export async function getBinListConfig(): Promise<BinListConfig | null> {
+  const stored = await getStoredBinSettings(BIN_LIST_SETTINGS_CODE);
+  if (stored) {
+    const endpoint = normalizeBinListEndpoint(stored.apiUrl);
+    if (endpoint) return { endpoint, settings: { ...stored, apiUrl: endpoint } };
+  }
+  const fromEnv = resolveBinListConfig();
+  if (fromEnv) return fromEnv;
+  const endpoint = normalizeBinListEndpoint(process.env.BC_API_BIN_LIST_URL?.trim() || '');
+  if (!endpoint) return null;
+  const check = await getBinCheckConfig();
+  return check ? { endpoint, settings: { ...check.settings, apiUrl: endpoint } } : null;
 }
 
 export function binListUrl(endpoint: string, location: string): string {
@@ -109,8 +130,14 @@ export function groupBinListRows(rows: readonly unknown[]): StoreBinListEntry[] 
 
 export async function fetchStoreBinList(location: string): Promise<StoreBinListResult> {
   const loc = location.trim().toUpperCase();
-  const config = resolveBinListConfig();
-  if (!config) return { state: 'not_configured', bins: [], error: 'BC_API_BIN_LIST_URL (+ login BC_API_BIN_USERNAME / PASSWORD) belum diisi.' };
+  const config = await getBinListConfig();
+  if (!config) {
+    return {
+      state: 'not_configured',
+      bins: [],
+      error: `Bin API daftar bin belum diisi (IT → BC Credentials, code "${BIN_LIST_SETTINGS_CODE}", atau BC_API_BIN_LIST_URL).`,
+    };
+  }
   if (!loc) return { state: 'unavailable', bins: [], error: 'Kode toko kosong.' };
   try {
     const rows = await fetchAllBusinessCentralRows(binListUrl(config.endpoint, loc), config.settings, {
@@ -159,7 +186,7 @@ export async function fetchRoundCheckHeaders(params: {
 }): Promise<RoundHeadersResult> {
   const { from, to } = params;
   const locations = [...new Set((params.locations ?? []).map((l) => l.trim().toUpperCase()).filter(Boolean))].sort();
-  const config = resolveBinCheckConfig();
+  const config = await getBinCheckConfig();
   if (!config) return { state: 'not_configured', headers: [] };
   if (!isDayKey(from) || !isDayKey(to) || from > to) return { state: 'unavailable', headers: [] };
 

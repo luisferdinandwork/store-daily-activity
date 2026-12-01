@@ -405,18 +405,22 @@ export function PhotoRow({
  * the photo modal. Tapping anywhere opens the modal.
  */
 export function PhotoSetRow({
-  title, hint, photos, required, onClick, disabled, icon,
+  title, hint, photos, required, max, onClick, disabled, icon, badge,
 }: {
   title: string;
   hint?: string;
   photos: string[];
   required: number;
+  /** Shown instead of `required` in the chip once photos are in (e.g. "2/5" of an optional set). */
+  max?: number;
   onClick: () => void;
   disabled?: boolean;
   icon?: ReactNode;
+  /** Replaces the right-hand chip while there is no photo (e.g. "Wajib" / "Tidak perlu"). */
+  badge?: { label: string; tone: ChipTone; icon?: ComponentType<{ className?: string }> };
 }) {
   const count = photos.length;
-  const done = count >= required;
+  const done = count >= required && count > 0;
   return (
     <button
       type="button"
@@ -432,9 +436,13 @@ export function PhotoSetRow({
           <span className="block text-sm font-semibold text-foreground">{title}</span>
           {hint && <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>}
         </span>
-        <Chip tone={done ? 'success' : count > 0 ? 'warning' : 'primary'} icon={done ? Check : Camera}>
-          {count}/{required}
-        </Chip>
+        {count === 0 && badge ? (
+          <Chip tone={badge.tone} icon={badge.icon}>{badge.label}</Chip>
+        ) : (
+          <Chip tone={done ? 'success' : count > 0 ? 'warning' : 'primary'} icon={done ? Check : Camera}>
+            {count}/{max ?? required}
+          </Chip>
+        )}
       </span>
 
       {count > 0 && (

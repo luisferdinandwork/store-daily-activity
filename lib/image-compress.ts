@@ -12,14 +12,29 @@ const MAX_EDGE = 2200;
 const TARGET_BYTES = 1.5 * 1024 * 1024;
 const QUALITIES = [0.88, 0.78, 0.68];
 
+export interface CompressOptions {
+  /** Longest side in px (default 2200). */
+  maxEdge?: number;
+  /** JPEG qualities tried in order until the file is under the target (default 0.88 → 0.78 → 0.68). */
+  qualities?: readonly number[];
+}
+
+/**
+ * Task receipts picked from the gallery (Special Order …): readable at 1600 px, and each
+ * extra JPEG pass costs ~1 s on a phone — so smaller, and at most two passes.
+ */
+export const RECEIPT_COMPRESS: CompressOptions = { maxEdge: 1600, qualities: [0.8, 0.7] };
+
 function toBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/jpeg', quality));
 }
 
-export async function compressImageFile(file: File): Promise<File> {
+export async function compressImageFile(file: File, options: CompressOptions = {}): Promise<File> {
+  const maxEdge = options.maxEdge ?? MAX_EDGE;
+  const qualities = options.qualities?.length ? options.qualities : QUALITIES;
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
 
     // Already small and not oversized: re-encoding would only cost quality.
     if (scale === 1 && file.size <= TARGET_BYTES && /^image\/(jpeg|png|webp)$/.test(file.type)) {
@@ -41,7 +56,7 @@ export async function compressImageFile(file: File): Promise<File> {
     bitmap.close();
 
     let blob: Blob | null = null;
-    for (const quality of QUALITIES) {
+    for (const quality of qualities) {
       blob = await toBlob(canvas, quality);
       if (blob && blob.size <= TARGET_BYTES) break;
     }

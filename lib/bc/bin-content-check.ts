@@ -8,14 +8,17 @@
 //
 // Both are queried with `location eq '<stores.storeNo>' and date ge D and date lt D+1`
 // (never "everything, filtered locally"), in parallel, over HTTP Basic auth with
-// credentials that live only in the server environment:
+// the Bin API login. Where it comes from (getBinCheckConfig):
 //
-//   BC_API_BIN_BASE_URL                         (required — the company root OR a full entity
-//                                                URL pasted from Postman, see normalizeBinCheckBaseUrl)
-//   BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD   (required)
+//   1. IT → System → BC Credentials, the active row with code `bin_check`
+//      (lib/bc/bin-credentials.ts; API URL = the company root OR a full entity URL
+//      pasted from Postman, see normalizeBinCheckBaseUrl)
+//   2. else the server environment:
+//        BC_API_BIN_BASE_URL                         (same URL rules)
+//        BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD
 //
-// The BC address is never written in code (the repo is shared): all three live only in
-// `.env.local` (dev) and the server's own `.env.local`. Any one missing = `not_configured`.
+// The BC address is never written in code (the repo is shared). Neither source
+// complete = `not_configured`.
 //
 // This module NEVER throws. Missing credentials, a rejected login, a timeout, a
 // bad payload … all come back as a BinCheckResult with state `not_configured` /
@@ -27,6 +30,8 @@ import { fetchAllBusinessCentralRows } from '@/lib/bc/client';
 import type { ResolvedBusinessCentralSettings } from '@/lib/performance/business-central-settings';
 import { addDaysKey, isDayKey, jakartaTodayKey } from '@/lib/day-bucket';
 import { buildBinCheckIssues, type BinCheckResult } from '@/lib/bin-check';
+import { getStoredBinSettings } from '@/lib/bc/bin-credentials';
+import { BIN_CHECK_SETTINGS_CODE } from '@/lib/bc-credential-presets';
 
 const HEADERS_ENTITY = 'ppBinContentCheckHeaders';
 const SUMMARY_ENTITY = 'ppBinContentChecks';
@@ -38,7 +43,7 @@ const REQUEST_TIMEOUT_MS = 12_000;
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
-interface BinCheckConfig {
+export interface BinCheckConfig {
   baseUrl: string;
   settings: ResolvedBusinessCentralSettings;
 }
@@ -64,7 +69,7 @@ export function normalizeBinCheckBaseUrl(raw: string): string {
   return `${url}/`;
 }
 
-/** Read per call (cheap), so filling in `.env.local` + restarting is all it takes. */
+/** The env-only login (fallback of getBinCheckConfig). Read per call, so editing `.env.local` + restarting is all it takes. */
 export function resolveBinCheckConfig(env: NodeJS.ProcessEnv = process.env): BinCheckConfig | null {
   const username = clean(env.BC_API_BIN_USERNAME);
   const password = clean(env.BC_API_BIN_PASSWORD);
@@ -77,6 +82,19 @@ export function resolveBinCheckConfig(env: NodeJS.ProcessEnv = process.env): Bin
     baseUrl,
     settings: { apiUrl: baseUrl, authType: 'basic', username, password, source: 'env' },
   };
+}
+
+/**
+ * The Bin API login every reader uses: IT's stored `bin_check` row first, else the
+ * `BC_API_BIN_*` env vars. Null = not set up anywhere.
+ */
+export async function getBinCheckConfig(): Promise<BinCheckConfig | null> {
+  const stored = await getStoredBinSettings(BIN_CHECK_SETTINGS_CODE);
+  if (stored) {
+    const baseUrl = normalizeBinCheckBaseUrl(stored.apiUrl);
+    if (baseUrl !== '/') return { baseUrl, settings: { ...stored, apiUrl: baseUrl } };
+  }
+  return resolveBinCheckConfig();
 }
 
 // ─── URLs ────────────────────────────────────────────────────────────────────
@@ -147,12 +165,11 @@ async function fetchRows(url: string, settings: ResolvedBusinessCentralSettings)
   return fetchAllBusinessCentralRows(url, settings, { timeoutMs: REQUEST_TIMEOUT_MS });
 }
 
-async function loadBinCheck(location: string, day: string): Promise<BinCheckResult> {
-  const config = resolveBinCheckConfig();
+async function loadBinCheck(location: string, day: string, config: BinCheckConfig | null): Promise<BinCheckResult> {
   if (!config) {
     logThrottled(
       'not-configured',
-      '[bin-check] BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD are not all set — Cek Bin BC results are switched off until they are.',
+      `[bin-check] no Bin API login: neither an active "${BIN_CHECK_SETTINGS_CODE}" row in IT → BC Credentials nor BC_API_BIN_BASE_URL / BC_API_BIN_USERNAME / BC_API_BIN_PASSWORD — Cek Bin BC results are switched off until one is set.`,
     );
     return empty('not_configured', location, day);
   }
@@ -223,7 +240,8 @@ export async function getBinCheckResult(params: {
     if (!location || !isDayKey(day)) return empty('unavailable', location, day);
 
     // No credentials = no network and nothing worth caching.
-    if (!resolveBinCheckConfig()) return await loadBinCheck(location, day);
+    const config = await getBinCheckConfig();
+    if (!config) return await loadBinCheck(location, day, null);
 
     const key = `${location.toUpperCase()}|${day}`;
     const now = Date.now();
@@ -233,7 +251,7 @@ export async function getBinCheckResult(params: {
       if (age < hit.ttl && (!params.force || age < FORCE_MIN_AGE_MS)) return await hit.value;
     }
 
-    const value = loadBinCheck(location, day);
+    const value = loadBinCheck(location, day, config);
     if (cache.size > 300) cache.clear(); // hard bound; it's only a cache
     cache.set(key, { at: now, ttl: day >= jakartaTodayKey() ? LIVE_TTL_MS : PAST_TTL_MS, value });
     void value.then(

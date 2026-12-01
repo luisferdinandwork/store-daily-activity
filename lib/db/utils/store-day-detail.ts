@@ -21,6 +21,7 @@ import { addDaysKey, jakartaDaysRange } from '@/lib/day-bucket';
 import { getLatestCorrectionsByTask } from '@/lib/db/utils/setoran-correction';
 import { toEdcEntries } from '@/lib/store-closing-edc';
 import { bankTotals } from '@/lib/store-closing-money';
+import { parseSpecialOrderPhotos } from '@/lib/store-closing-special-order';
 import type {
   ClosingState,
   DayClosingDetail,
@@ -178,6 +179,17 @@ export async function getStoreDayDetail(storeId: number, salesDate: string): Pro
         url: closing.indodanaDashboardPhoto,
         at: closing.indodanaDashboardPhotoAt,
       }),
+      specialOrder: closing.specialOrderAmount != null ? Number(closing.specialOrderAmount) : null,
+      specialOrderPhotos: present(
+        parseSpecialOrderPhotos(closing.specialOrderPhotos).map((url, i, all) =>
+          photo({
+            key: `special-order-${i}`,
+            label: all.length > 1 ? `Struk Special Order ${i + 1}` : 'Struk Special Order',
+            url,
+            at: closing.specialOrderAt,
+          }),
+        ),
+      ),
     };
   }
 

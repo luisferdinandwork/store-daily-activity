@@ -47,6 +47,7 @@ import {
   getOrCreateStoreClosingForSchedule,
   getVisibleStoreClosingTasksForStores,
 } from "@/lib/db/utils/store-closing";
+import { parseSpecialOrderPhotos } from "@/lib/store-closing-special-order";
 // IMPORTANT:
 // Do not import SHIFT_TASK_MAP here. The employee task page must use the
 // admin-managed DB mapping from task_definitions + shift_tasks.
@@ -1303,6 +1304,9 @@ export async function GET(request: NextRequest) {
                 t.salesCashAmount === null ? null : Number(t.salesCashAmount),
               indodanaDashboardPhoto: t.indodanaDashboardPhoto,
               indodanaDashboardPhotoAt: toIso(t.indodanaDashboardPhotoAt),
+              specialOrderAmount:
+                t.specialOrderAmount === null ? null : Number(t.specialOrderAmount),
+              specialOrderPhotos: parseSpecialOrderPhotos(t.specialOrderPhotos),
 
               openStatementDecision: t.openStatementDecision,
               openStatementHoldReason: t.openStatementHoldReason,

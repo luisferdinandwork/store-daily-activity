@@ -50,6 +50,10 @@ export interface StoreClosingRow {
   salesCash?: number | null;
   /** Photo of the Indodana dashboard. */
   indodanaPhoto: string | null;
+  /** Special Order money of the day; null = not filled in. Not part of Total Sales. */
+  specialOrder?: number | null;
+  /** Special Order receipt photos (empty = none). */
+  specialOrderPhotos?: string[];
   edcNotes: string | null;
   /** Who last filled in the EDC summary, and when. */
   edcBy: string | null;
