@@ -4,8 +4,8 @@
 // POST — create a manual record (the file itself is uploaded separately via
 //        POST /api/upload/manual, which returns the fileUrl/fileType used here).
 //
-// Ops HO / IT only — this is a broadcast library visible to every
-// employee once created, so only head office manages it.
+// Every Ops user (Ops HO and Ops Area) + IT — a broadcast library visible to
+// every employee once created (opened to Ops Area 2026-12-01, by request).
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -29,7 +29,8 @@ async function requireManualsManager() {
     .limit(1);
 
   if (!actor) return null;
-  if (actor.roleCode !== 'it' && actor.empType !== 'ops_ho') return null;
+  // Every Ops user (HO and Area) manages the library, plus IT.
+  if (actor.roleCode !== 'it' && actor.roleCode !== 'ops') return null;
 
   return actor;
 }

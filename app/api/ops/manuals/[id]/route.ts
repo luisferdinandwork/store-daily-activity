@@ -5,7 +5,7 @@
 //          the listing is removed, matching the low-stakes nature of a
 //          replaceable reference document).
 //
-// Ops HO / IT only.
+// Every Ops user (HO and Area) + IT.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
@@ -29,7 +29,8 @@ async function requireManualsManager() {
     .limit(1);
 
   if (!actor) return null;
-  if (actor.roleCode !== 'it' && actor.empType !== 'ops_ho') return null;
+  // Every Ops user (HO and Area) manages the library, plus IT.
+  if (actor.roleCode !== 'it' && actor.roleCode !== 'ops') return null;
 
   return actor;
 }

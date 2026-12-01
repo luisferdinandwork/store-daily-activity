@@ -33,6 +33,7 @@ import {
   PutObjectCommand,
   HeadObjectCommand,
   DeleteObjectsCommand,
+  GetObjectCommand,
 } from '@aws-sdk/client-s3';
 
 const DEFAULT_PRIMARY = 'https://nos.wjv-1.neo.id';
@@ -217,6 +218,34 @@ function urlToObjectKey(url: string): string | null {
     return null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Reads one of our objects server-side, given its public URL — but only from the
+ * listed top-level folders (e.g. ['manuals', 'product-knowledge']). Used by
+ * GET /api/files/document so the in-app PDF / Excel viewers can read files the
+ * browser can't fetch itself (the bucket sends no CORS headers). Null when the
+ * URL isn't ours, is outside those folders, or the object doesn't exist.
+ */
+export async function readStorageObject(
+  url: string,
+  folders: readonly string[],
+  maxBytes = 20 * 1024 * 1024,
+): Promise<{ body: Uint8Array; contentType: string | null } | null> {
+  const key = urlToObjectKey(url);
+  if (!key) return null;
+  const root = rootFolder();
+  if (!folders.some((f) => key.startsWith(`${root}/${f}/`)) || key.includes('..')) return null;
+  try {
+    const res = await withFailover((client) => client.send(new GetObjectCommand({ Bucket: bucket(), Key: key })));
+    if (!res.Body || (res.ContentLength ?? 0) > maxBytes) return null;
+    const body = await res.Body.transformToByteArray();
+    return { body, contentType: res.ContentType ?? null };
+  } catch (err) {
+    const status = (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+    if (status === 404 || status === 403) return null;
+    throw err;
   }
 }
 

@@ -19,6 +19,7 @@ import {
   LogOut,
   MapPinned,
   Monitor,
+  PackageSearch,
   ReceiptText,
   Store,
   Target,
@@ -65,14 +66,6 @@ const AREA_MANAGEMENT_ITEM: NavItem = {
   icon: MapPinned,
 };
 
-
-// OPS HO only — manage the Knowledge Base library employees see.
-const MANUALS_ITEM = {
-  href: '/ops/manuals',
-  label: 'Knowledge Base',
-  icon: BookOpen,
-  key: 'manuals',
-};
 
 type NavChild = { href: string; label: string };
 
@@ -171,6 +164,15 @@ const NAV: NavSection[] = [
       { href: PERFORMANCE_TARGETS_ITEM.href, label: PERFORMANCE_TARGETS_ITEM.label, icon: PERFORMANCE_TARGETS_ITEM.icon },
     ],
   },
+  // Every Ops user (HO and Area): what employees read in the staff app's "More"
+  // menu — store manuals (Knowledge Base) and product articles (Product Knowledge).
+  {
+    section: 'Knowledge',
+    items: [
+      { href: '/ops/manuals',           label: 'Knowledge Base',    icon: BookOpen },
+      { href: '/ops/product-knowledge', label: 'Product Knowledge', icon: PackageSearch },
+    ],
+  },
   {
     section: 'Akun',
     items: [
@@ -214,15 +216,10 @@ export default function OpsSidebar({ storeName = 'Ops', collapsed = false, drawe
 
   const isOpsHo = session?.user?.isOpsHo === true;
 
-  // NAV[0] (Overview) renders separately below; the rest — People, Operations —
-  // render via this array, with an OPS-HO-only "OPS HQ" section spliced in right
-  // after Overview. IT-only configuration (Task Management, Shift & Tasks, BC
-  // Credentials) now lives in the /it panel, not here.
-  const restSections = useMemo<NavSection[]>(() => {
-    return isOpsHo
-      ? [{ section: 'OPS HQ', items: [MANUALS_ITEM] }, ...NAV.slice(1)]
-      : NAV.slice(1);
-  }, [isOpsHo]);
+  // NAV[0] (Overview) renders separately below; the rest — People, Operations,
+  // Knowledge, Akun — render via this array. IT-only configuration (Task
+  // Management, Shift & Tasks, BC Credentials) lives in the /it panel, not here.
+  const restSections = NAV.slice(1);
 
   // Overview: Dashboard, Stores — and, for OPS HO, the Area Management calendar.
   const overviewItems = useMemo<NavItem[]>(

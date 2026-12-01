@@ -1,5 +1,5 @@
 'use client';
-// app/ops/manuals/page.tsx — OPS HO only.
+// app/ops/manuals/page.tsx — every Ops user (HO and Area) + IT.
 //
 // Knowledge Base admin: upload store-operations manuals (PDF/Word/Excel/
 // image), toggle visibility, edit metadata, delete. Employees see only the
@@ -32,9 +32,9 @@ import {
 
 // ─── Auth guard ───────────────────────────────────────────────────────────────
 
-function useIsOpsHo() {
+function useCanManageManuals() {
   const { data: session } = useSession();
-  return session?.user?.isOpsHo === true || session?.user?.role === 'it';
+  return session?.user?.role === 'ops' || session?.user?.role === 'it';
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -308,7 +308,7 @@ function ManualCard({
 export default function OpsManualsPage() {
   const { status: authStatus, data: session } = useSession();
   const router = useRouter();
-  const isOpsHo = useIsOpsHo();
+  const canManage = useCanManageManuals();
 
   const [manuals, setManuals] = useState<ManualRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -326,8 +326,8 @@ export default function OpsManualsPage() {
   useEffect(() => {
     if (authStatus === 'loading') return;
     if (!session) { router.replace('/login'); return; }
-    if (!isOpsHo) router.replace('/ops');
-  }, [authStatus, session, isOpsHo, router]);
+    if (!canManage) router.replace('/ops');
+  }, [authStatus, session, canManage, router]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -343,7 +343,7 @@ export default function OpsManualsPage() {
     }
   }, []);
 
-  useEffect(() => { if (isOpsHo) void load(); }, [isOpsHo, load]);
+  useEffect(() => { if (canManage) void load(); }, [canManage, load]);
 
   function withBusy<T>(key: string, fn: () => Promise<T>) {
     setBusy((cur) => new Set(cur).add(key));
@@ -412,18 +412,18 @@ export default function OpsManualsPage() {
     </div>
   );
 
-  if (!isOpsHo) return (
+  if (!canManage) return (
     <div className="flex min-h-full flex-col items-center justify-center gap-4 bg-slate-50 p-8 text-center">
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-red-50"><Shield className="h-8 w-8 text-red-500" /></div>
       <p className="text-base font-bold text-slate-800">Access Restricted</p>
-      <p className="text-sm text-slate-500">Only OPS HO can manage manuals.</p>
+      <p className="text-sm text-slate-500">Only Ops can manage manuals.</p>
     </div>
   );
 
   return (
     <div className="min-h-full bg-slate-50">
       <OpsPageHeader
-        scope="OPS · Head Office"
+        scope="OPS · Knowledge"
         title="Knowledge Base"
         subtitle={`${manuals.length} manual · ${manuals.filter((m) => m.isActive).length} visible to employees`}
         onRefresh={() => void load()}

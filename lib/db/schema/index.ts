@@ -19,6 +19,7 @@ export * from './templates';           // IT-managed issue + email templates
 export * from './audit-cash-checks';   // Audit Pemeriksaan Kas (Berita Acara)
 export * from './audit-stock-opnames'; // Audit Stock Opname (BA SO + Surat Pernyataan)
 export * from './bin-rounds';          // Cek Bin monthly bin round
+export * from './product-knowledge';   // Product Knowledge articles (Ops → staff app)
 
 import * as enums            from './enums';
 import * as lookups          from './lookups';
@@ -40,6 +41,7 @@ import * as templates        from './templates';
 import * as auditCashChecks  from './audit-cash-checks';
 import * as auditStockOpnames from './audit-stock-opnames';
 import * as binRounds        from './bin-rounds';
+import * as productKnowledge from './product-knowledge';
 
 export const schema = {
   ...enums,
@@ -62,4 +64,5 @@ export const schema = {
   ...auditCashChecks,
   ...auditStockOpnames,
   ...binRounds,
+  ...productKnowledge,
 };

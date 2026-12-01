@@ -1,6 +1,6 @@
 // app/api/upload/manual/route.ts
-// Saves Knowledge Manual files to Biznet NOS (S3) storage under manuals/ — Ops
-// HO/admin uploads a store-operations manual (PDF/Word/Excel/image) that
+// Saves Knowledge Manual files to Biznet NOS (S3) storage under manuals/ — any
+// Ops user / IT uploads a store-operations manual (PDF/Word/Excel/image) that
 // becomes visible to every employee. Same whitelist/shape as
 // /api/upload/issue-ba/route.ts.
 //
@@ -62,11 +62,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Same rule as POST /api/ops/manuals (requireManualsManager): IT or OPS HO. This
-    // route previously accepted ANY signed-in user, i.e. an open write into the
-    // public manuals/ folder of the bucket.
-    const canManageManuals =
-      session.user.role === 'it' || session.user.employeeType === 'ops_ho';
+    // Same rule as POST /api/ops/manuals (requireManualsManager): IT or any Ops user
+    // (HO and Area). This route once accepted ANY signed-in user, i.e. an open write
+    // into the public manuals/ folder of the bucket.
+    const canManageManuals = session.user.role === 'it' || session.user.role === 'ops';
     if (!canManageManuals) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }

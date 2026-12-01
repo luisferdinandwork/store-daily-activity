@@ -21,6 +21,7 @@ const ROOT_TABS = new Set([
 const TITLES: Record<string, string> = {
   '/employee/profile': 'My Profile',
   '/employee/knowledge': 'Knowledge Base',
+  '/employee/product-knowledge': 'Product Knowledge',
   '/employee/pettycash': 'Petty Cash',
   '/employee/announcements': 'Notifications',
   '/employee/item-transfers': 'Transfer Orders',
@@ -31,6 +32,7 @@ const TITLES: Record<string, string> = {
 /** Pages under a path (e.g. one visit) share their list page's title. */
 const PREFIX_TITLES: [prefix: string, title: string][] = [
   ['/employee/impact-visits/', 'Impact Visit Result'],
+  ['/employee/product-knowledge/', 'Product Knowledge'],
 ];
 
 function titleFor(pathname: string): string | undefined {

@@ -379,6 +379,13 @@
       "when": 1795495012880,
       "tag": "0053_sales_return_tx_date_closing_corrections",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796090984911,
+      "tag": "0054_product_knowledge",
+      "breakpoints": true
     }
   ]
 }
