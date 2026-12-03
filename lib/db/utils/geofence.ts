@@ -48,14 +48,17 @@ export async function checkStoreGeofence(storeId: number, geo: GeoPoint): Promis
   return fence ? evaluateGeofence(geo, fence) : null;
 }
 
-/** Null when the fix is acceptable, otherwise an Indonesian error for the employee. */
-export async function assertInGeofence(storeId: number, geo: GeoPoint): Promise<string | null> {
+/**
+ * Null when the fix is acceptable, otherwise an Indonesian error for the
+ * employee. `desktop` (from the request's User-Agent) only changes the tips.
+ */
+export async function assertInGeofence(storeId: number, geo: GeoPoint, opts?: { desktop?: boolean }): Promise<string | null> {
   const fence = await loadStoreGeofence(storeId);
   if (fence === undefined) return 'Toko tidak ditemukan.';
   if (fence === null)      return null;
 
   const verdict = evaluateGeofence(geo, fence);
-  return verdict.inside ? null : geofenceErrorMessage(verdict);
+  return verdict.inside ? null : geofenceErrorMessage(verdict, opts);
 }
 
 // ─── Item Receiving: the store OR one of its storage locations ───────────────

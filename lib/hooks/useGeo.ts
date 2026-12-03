@@ -1,142 +1,179 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GeoPoint } from '@/lib/geo';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Geofence, GeoPoint } from '@/lib/geo';
+import {
+  isDesktopDevice,
+  lastLocationFix,
+  onLocationPermissionChange,
+  requestLocation,
+  reusableLocationFix,
+  type LocationRequest,
+} from '@/lib/client/location';
 
 export type { GeoPoint };
 
-// A single getCurrentPosition() without enableHighAccuracy often returns a
-// coarse Wi-Fi/cell fix (±100 m–2 km) — the main reason staff standing in the
-// store were told they were outside. Instead we watch with high accuracy for
-// a few seconds and keep the most precise fix the phone reports.
+// Browser geolocation for the employee app. The sampling itself (shared run,
+// quick network fix + GPS watch, stop rules, cross-page reuse) lives in
+// lib/client/location.ts + lib/geo-sampling.ts; this hook only turns it into
+// React state.
 
-/** Stop sampling as soon as a fix is at least this precise. */
-const GOOD_ACCURACY_M = 20;
-/** After the first fix arrives, keep refining this long before settling. */
-const SETTLE_MS = 5_000;
-/** Give up if no fix at all arrives within this. */
-const TIMEOUT_MS = 20_000;
+const noopSubscribe = () => () => {};
 
-const ERR_UNSUPPORTED = 'Browser ini tidak mendukung lokasi.';
-const ERR_DENIED      = 'Izin lokasi ditolak. Buka pengaturan browser → Izin situs → Lokasi, pilih "Izinkan", lalu coba lagi.';
-const ERR_UNAVAILABLE = 'GPS tidak aktif atau sinyal tidak ditemukan. Nyalakan Lokasi (GPS) di HP lalu coba lagi.';
-const ERR_TIMEOUT     = 'Lokasi belum didapat (waktu habis). Pastikan GPS aktif, lalu coba lagi di dekat pintu atau jendela.';
+/** Back on the tab with a fix older than this → look again quietly in the background. */
+const RECHECK_ON_RETURN_MS = 120_000;
 
-type Sample = { point: GeoPoint } | { error: string };
-
-const precision = (p: GeoPoint | null) => p?.accuracy ?? Infinity;
-
-function sampleLocation(): { promise: Promise<Sample>; cancel: () => void } {
-  let best: GeoPoint | null = null;
-  let lastErrorCode: number | null = null;
-  let settleTimer: ReturnType<typeof setTimeout> | undefined;
-  let done = false;
-  let resolve!: (s: Sample) => void;
-  const promise = new Promise<Sample>((r) => { resolve = r; });
-
-  const finish = (s: Sample) => {
-    if (done) return;
-    done = true;
-    if (watchId !== undefined) navigator.geolocation.clearWatch(watchId);
-    clearTimeout(settleTimer);
-    clearTimeout(hardTimer);
-    resolve(s);
-  };
-
-  const watchId = navigator.geolocation.watchPosition(
-    (pos) => {
-      const fix: GeoPoint = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
-      if (precision(fix) <= precision(best)) best = fix;
-      if (precision(best) <= GOOD_ACCURACY_M) return finish({ point: best! });
-      settleTimer ??= setTimeout(() => finish({ point: best! }), SETTLE_MS);
-    },
-    (err) => {
-      // Denied is final; "unavailable"/"timeout" can clear up while we keep watching.
-      if (err.code === err.PERMISSION_DENIED) finish({ error: ERR_DENIED });
-      else lastErrorCode = err.code;
-    },
-    { enableHighAccuracy: true, maximumAge: 0 },
-  );
-
-  const hardTimer = setTimeout(() => finish(
-    best ? { point: best } : { error: lastErrorCode === 2 /* POSITION_UNAVAILABLE */ ? ERR_UNAVAILABLE : ERR_TIMEOUT },
-  ), TIMEOUT_MS);
-
-  return { promise, cancel: () => finish({ error: ERR_TIMEOUT }) };
+export interface UseGeoOptions {
+  /**
+   * The fence the page will judge the fix against (attendance: the store's).
+   * Lets sampling stop the moment a usable fix is inside it — usually within
+   * a second or two — instead of waiting for the settle window.
+   */
+  fence?: Geofence | null;
 }
 
 /**
- * Browser geolocation. Samples a fix on mount while `enabled` (default true);
- * when disabled it reports ready with no fix and never prompts for permission.
- * `refresh()` resolves with a fresh fix (or null) — concurrent calls share one
- * sampling run. `recentOrRefresh(ms)` reuses the last fix if it's younger than
- * `ms`, so a check-in right after the preview sends the fix the employee saw.
+ * Samples a fix on mount while `enabled` (default true); when disabled it
+ * reports ready with no fix and never prompts for permission.
+ *
+ * - `geo` / `geoReady` / `geoError`: the settled result (what pages judge and send).
+ * - `liveGeo`: the best fix so far while still searching (progress text only).
+ * - `desktop`: laptop/desktop browser — no GPS chip, use laptop wording.
+ * - `refresh()`: a fresh fix (ignores the cache); concurrent calls share one run.
+ * - `recentOrRefresh(ms)`: reuses the last fix if younger than `ms`, so a
+ *   check-in right after the preview sends the fix the employee saw.
+ *
+ * A fix settled on another page in the last 45 s is reused at once; coming
+ * back to the tab or allowing location in the settings re-checks by itself.
  */
-export function useGeo(enabled = true) {
+export function useGeo(enabled = true, options?: UseGeoOptions) {
+  const fence = options?.fence ?? null;
+  const fenceLat = fence?.lat;
+  const fenceLng = fence?.lng;
+  const fenceRadius = fence?.radiusM;
+
   const [geo, setGeo] = useState<GeoPoint | null>(null);
+  const [liveGeo, setLiveGeo] = useState<GeoPoint | null>(null);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [geoReady, setGeoReady] = useState(false);
+  const desktop = useSyncExternalStore(noopSubscribe, isDesktopDevice, () => false);
 
+  const request = useRef<LocationRequest | null>(null);
   const inflight = useRef<Promise<GeoPoint | null> | null>(null);
-  const stop     = useRef<(() => void) | null>(null);
-  const last     = useRef<{ point: GeoPoint; at: number } | null>(null);
+  const fencesRef = useRef<Geofence[]>([]);
+  /** Whether the hook currently shows a fix (read by the visibility handler). */
+  const hasFix = useRef(false);
 
-  const refresh = useCallback((): Promise<GeoPoint | null> => {
+  const stop = useCallback(() => {
+    request.current?.leave();
+    request.current = null;
+    inflight.current = null;
+  }, []);
+
+  /**
+   * `force` ignores the reusable fix. `background` keeps the current fix on
+   * screen (geoReady stays true) and only replaces it when the new one settles;
+   * a failed background look keeps the old fix.
+   */
+  const sample = useCallback((force: boolean, background = false): Promise<GeoPoint | null> => {
     if (!enabled) {
-      stop.current?.();
+      stop();
+      hasFix.current = false;
       setGeo(null);
+      setLiveGeo(null);
       setGeoError(null);
       setGeoReady(true);
       return Promise.resolve(null);
     }
     if (inflight.current) return inflight.current;
 
-    setGeoReady(false);
-    setGeoError(null);
-
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGeoError(ERR_UNSUPPORTED);
-      setGeoReady(true);
-      return Promise.resolve(null);
+    if (!force) {
+      const reuse = reusableLocationFix();
+      if (reuse) {
+        hasFix.current = true;
+        setGeo(reuse);
+        setLiveGeo(reuse);
+        setGeoError(null);
+        setGeoReady(true);
+        return Promise.resolve(reuse);
+      }
     }
 
-    const run = sampleLocation();
-    const p: Promise<GeoPoint | null> = run.promise.then((s) => {
-      if (inflight.current !== p) return null; // stopped (unmount / disabled)
+    if (!background) {
+      setGeoReady(false);
+      setGeoError(null);
+      setLiveGeo(null);
+    }
+
+    const req = requestLocation(fencesRef.current, (best) => {
+      if (request.current === req && !background) setLiveGeo(best);
+    });
+    request.current = req;
+    const p: Promise<GeoPoint | null> = req.promise.then((r) => {
+      if (request.current !== req) return null; // stopped (unmount / disabled / superseded)
+      request.current = null;
       inflight.current = null;
-      stop.current = null;
-      if ('point' in s) {
-        last.current = { point: s.point, at: Date.now() };
-        setGeo(s.point);
-      } else {
-        last.current = null;
+      if (r.ok) {
+        hasFix.current = true;
+        setGeo(r.point);
+        setLiveGeo(r.point);
+        setGeoError(null);
+      } else if (!background) {
+        hasFix.current = false;
         setGeo(null);
-        setGeoError(s.error);
+        setGeoError(r.message);
       }
       setGeoReady(true);
-      return 'point' in s ? s.point : null;
+      return r.ok ? r.point : null;
     });
     inflight.current = p;
-    stop.current = () => {
-      inflight.current = null;
-      stop.current = null;
-      run.cancel();
-    };
     return p;
-  }, [enabled]);
+  }, [enabled, stop]);
+
+  const refresh = useCallback(() => sample(true), [sample]);
 
   const recentOrRefresh = useCallback((maxAgeMs: number): Promise<GeoPoint | null> => {
-    const l = last.current;
-    return l && Date.now() - l.at <= maxAgeMs ? Promise.resolve(l.point) : refresh();
-  }, [refresh]);
+    const l = lastLocationFix();
+    return l && Date.now() - l.at <= maxAgeMs ? Promise.resolve(l.point) : sample(true);
+  }, [sample]);
+
+  // Keep the running sample informed of the fence (it may arrive after the
+  // GPS already started, e.g. while the attendance API was still loading).
+  useEffect(() => {
+    fencesRef.current = fenceLat != null && fenceLng != null && fenceRadius != null
+      ? [{ lat: fenceLat, lng: fenceLng, radiusM: fenceRadius }]
+      : [];
+    request.current?.setFences(fencesRef.current);
+  }, [fenceLat, fenceLng, fenceRadius]);
 
   useEffect(() => {
-    const timer = setTimeout(() => { void refresh(); }, 0);
+    const timer = setTimeout(() => { void sample(false); }, 0);
     return () => clearTimeout(timer);
-  }, [refresh]);
+  }, [sample]);
 
-  // Release the GPS watch if the page unmounts mid-sample.
-  useEffect(() => () => stop.current?.(), []);
+  // Back on the tab (the phone was locked, the employee walked to the store):
+  // with no fix, look again; with an old one, look again in the background so
+  // a form in use is never locked by it (a gallery picker on a phone also
+  // "leaves" the tab). Permission granted in the browser's settings → look
+  // again straight away.
+  useEffect(() => {
+    if (!enabled) return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!hasFix.current) { void sample(false); return; }
+      const l = lastLocationFix();
+      if (!l || Date.now() - l.at > RECHECK_ON_RETURN_MS) void sample(true, true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const unwatch = onLocationPermissionChange((state) => { if (state === 'granted') void sample(true); });
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      unwatch();
+    };
+  }, [enabled, sample]);
 
-  return { geo, geoError, geoReady, refresh, recentOrRefresh };
+  // Release the GPS if the page unmounts mid-sample.
+  useEffect(() => stop, [stop]);
+
+  return { geo, liveGeo, geoError, geoReady, desktop, refresh, recentOrRefresh };
 }

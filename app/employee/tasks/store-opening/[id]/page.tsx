@@ -156,7 +156,7 @@ export default function StoreOpeningDetailPage() {
   const taskId = params.id as string;
 
   const { requiresLocation } = useTaskLocationSetting('store_opening');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData,    setTaskData]    = useState<StoreOpeningData | null>(null);
   const [loading,     setLoading]     = useState(true);
@@ -445,7 +445,7 @@ export default function StoreOpeningDetailPage() {
 
       <PageBody bottomBar={!readonly && !!taskData}>
         {!readonly && !loading && taskData && (
-          <AccessBanner
+          <AccessBanner desktop={desktop}
             accessStatus={accessStatus}
             accessLoading={accessLoading}
             geoReady={geoReady}

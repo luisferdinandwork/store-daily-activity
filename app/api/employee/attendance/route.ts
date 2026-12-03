@@ -21,13 +21,12 @@ import {
 } from '@/lib/db/utils/store-cash-count';
 import {
   CASH_COUNT_SESSIONS,
-  cashCountSessionLabels,
   isCashCountSession,
-  missingCashCountSessionsForShift,
 } from '@/lib/cash-count-sessions';
 import { baseShiftCode } from '@/lib/shift-tasks';
 import { assertInGeofence, getStoreGeofence } from '@/lib/db/utils/geofence';
 import { parseGeoPoint } from '@/lib/geo';
+import { isDesktopUserAgent } from '@/lib/geo-sampling';
 import { getStoreStatus } from '@/lib/db/utils/store-status';
 import { isStoreOperational, storeInactiveMessage } from '@/lib/store-status';
 
@@ -203,8 +202,8 @@ async function getTodayScheduleForShift(params: {
 //
 // "Count the cashier cash + selfie with a co-scheduled colleague" step, once
 // per store/day per SOP session (Pagi, Siang 1, Siang 2, Sore, Malam). Anyone
-// working today can record a session; all five are mandatory, enforced at
-// checkout (see missingCashCountSessionsForShift).
+// working today can record a session. It is NOT tied to the shift: checkout
+// never waits for it.
 async function buildCashCountPayload(
   userId: string,
   storeId: number,
@@ -629,7 +628,11 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        const geoErr = await assertInGeofence(homeStoreId, geo);
+        const geoErr = await assertInGeofence(homeStoreId, geo, {
+          desktop: isDesktopUserAgent(req.headers.get('user-agent'), {
+            mobileHint: req.headers.get('sec-ch-ua-mobile') === '?1' ? true : req.headers.get('sec-ch-ua-mobile') === '?0' ? false : null,
+          }),
+        });
         if (geoErr) {
           return NextResponse.json(
             { success: false, error: geoErr },
@@ -642,26 +645,7 @@ export async function POST(req: NextRequest) {
       }
 
       case 'checkout': {
-        // All five cash-count sessions are mandatory: an opening shift can't
-        // check out until sessions 1–4 (through "shift pagi pulang") are on
-        // record, a closing shift until all five are.
-        const counted = await getStoreCashCountsForDate(homeStoreId, todayInStoreTimezone());
-        const missing = missingCashCountSessionsForShift(
-          typedShift,
-          counted.map((c) => c.session),
-        );
-        if (missing.length > 0) {
-          return NextResponse.json(
-            {
-              success: false,
-              error:
-                `Hitung kas kasir sesi ${cashCountSessionLabels(missing)} belum diisi. ` +
-                'Selesaikan dulu sebelum absen pulang.',
-            },
-            { status: 400 },
-          );
-        }
-
+        // Kas kasir is not tied to the shift — checkout never waits for it.
         result = await employeeCheckOut(userId, homeStoreId, typedShift);
         break;
       }

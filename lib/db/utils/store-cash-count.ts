@@ -4,8 +4,8 @@
 // session) — see lib/cash-count-sessions.ts: an employee picks which of the
 // five daily moments this is (Pagi, Siang 1, Siang 2, Sore, Malam), counts the
 // total cash in the cashier drawer, picks a colleague also scheduled that day
-// as a witness, and the two take a selfie together. All five are mandatory,
-// enforced at checkout (requiredCashCountSessionsForShift).
+// as a witness, and the two take a selfie together. Not tied to any shift:
+// checkout never waits for it.
 import { db } from '@/lib/db';
 import { taskAttendanceProblem } from '@/lib/db/utils/task-attendance-gate';
 import {

@@ -40,6 +40,7 @@ import { StoreContributionPie } from "@/components/employee/StoreContributionPie
 import ImpactFixBar from "@/components/employee/ImpactFixBar";
 import WeekScheduleCard from "@/components/employee/WeekScheduleCard";
 import { useTransferPending } from "@/lib/client/use-transfer-pending";
+import { primeLocation } from "@/lib/client/location";
 
 interface AttSlot {
   schedule: {
@@ -385,6 +386,12 @@ export default function EmployeeDashboard() {
   const missedCheckIns = attSlots.filter(
     (s) => !s.attendance && s.schedule.startTime && new Date() > todayAt(s.schedule.startTime),
   );
+
+  // A shift still waits for its check-in → start finding the location now
+  // (only when it's already allowed — never prompts), so the Attendance page
+  // opened from here has a fix waiting instead of starting the GPS cold.
+  const checkInPending = attSlots.some((s) => !s.attendance);
+  useEffect(() => { if (checkInPending) primeLocation(); }, [checkInPending]);
 
   const hasPerf = !!perf?.success;
   const monthLabel = monthLabelFromYm(perf?.yearMonth);

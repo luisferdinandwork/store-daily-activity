@@ -3,8 +3,6 @@
 // "Alur Penghitungan Uang Sepanjang Hari" (client-safe — no DB imports).
 // Must stay in sync with cashCountSessionEnum in lib/db/schema/enums.ts.
 
-import { isClosingShift, isOpeningShift } from '@/lib/shift-tasks';
-
 export const CASH_COUNT_SESSIONS = ['pagi', 'siang_1', 'siang_2', 'sore', 'malam'] as const;
 
 export type CashCountSession = typeof CASH_COUNT_SESSIONS[number];
@@ -67,33 +65,9 @@ export const CASH_COUNT_SESSION_INFO: Record<CashCountSession, CashCountSessionI
   },
 };
 
-/**
- * All five sessions are mandatory every day. They're enforced at checkout,
- * following the SOP timeline: an opening shift (morning, JKP Pagi) leaves at
- * Sore ("shift pagi pulang"), so sessions 1–4 must be on record; a closing
- * shift (evening, JKP Siang, full day) leaves after Malam, so all five must
- * be. Someone always closes, so every store/day ends with all five counts.
- * Other shifts (middle) aren't part of the cash SOP and aren't gated.
- */
-export function requiredCashCountSessionsForShift(shiftCode: string): CashCountSession[] {
-  if (isClosingShift(shiftCode)) return [...CASH_COUNT_SESSIONS];
-  if (isOpeningShift(shiftCode)) return CASH_COUNT_SESSIONS.filter((s) => s !== 'malam');
-  return [];
-}
-
-/** Required sessions (for this shift's checkout) not counted yet. */
-export function missingCashCountSessionsForShift(
-  shiftCode: string,
-  counted: Iterable<CashCountSession>,
-): CashCountSession[] {
-  const done = new Set(counted);
-  return requiredCashCountSessionsForShift(shiftCode).filter((s) => !done.has(s));
-}
-
-/** "Pagi, Siang (1)" */
-export function cashCountSessionLabels(sessions: CashCountSession[]): string {
-  return sessions.map((s) => CASH_COUNT_SESSION_INFO[s].label).join(', ');
-}
+// The five sessions are a store/day record of the SOP. They are NOT tied to
+// any shift: checkout never waits for them (the old per-shift checkout gate
+// was removed 2026-12-03 by request).
 
 export function isCashCountSession(value: unknown): value is CashCountSession {
   return typeof value === 'string' && (CASH_COUNT_SESSIONS as readonly string[]).includes(value);

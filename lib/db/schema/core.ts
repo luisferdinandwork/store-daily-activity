@@ -348,8 +348,8 @@ export const breakSessions = pgTable('break_sessions', {
 // Once per store per calendar day per SOP session (lib/cash-count-sessions.ts:
 // Pagi, Siang 1, Siang 2, Sore, Malam): an employee counts the total cash in
 // the cashier drawer, picks a colleague also scheduled that day as a witness,
-// and the two take a selfie together. All five are mandatory, enforced at
-// checkout (requiredCashCountSessionsForShift). `date` is the UTC-midnight day bucket,
+// and the two take a selfie together. Not tied to any shift (checkout never
+// waits for it). `date` is the UTC-midnight day bucket,
 // same as attendance/schedules. `shiftId` is the counter's shift (provenance).
 export const storeCashCounts = pgTable('store_cash_counts', {
   id:      serial('id').primaryKey(),

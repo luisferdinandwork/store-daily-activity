@@ -214,7 +214,7 @@ export default function CekUangModalDetailPage() {
   const taskId = params.id as string;
 
   const { requiresLocation } = useTaskLocationSetting('cek_uang_modal');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData, setTaskData] = useState<CekUangModalData | null>(null);
   const [rows, setRows] = useState<CekUangModalDenomination[]>(buildDenominationRows([]));
@@ -422,7 +422,7 @@ export default function CekUangModalDetailPage() {
 
       <PageBody bottomBar={!readonly && !!taskData}>
         {!readonly && !loading && taskData && (
-          <AccessBanner
+          <AccessBanner desktop={desktop}
             accessStatus={accessStatus}
             accessLoading={accessLoading}
             geoReady={geoReady}

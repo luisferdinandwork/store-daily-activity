@@ -494,7 +494,7 @@ export default function ItemTransfersPage() {
   const { requiresLocation: returnRequiresLocation } = useTaskLocationSetting('item_return');
   const requiresLocationAny = droppingRequiresLocation || returnRequiresLocation;
 
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocationAny);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocationAny);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -604,7 +604,7 @@ export default function ItemTransfersPage() {
 
   return (
     <PageBody className="space-y-4">
-      <AccessBanner
+      <AccessBanner desktop={desktop}
         accessStatus={access.accessStatus}
         accessLoading={access.accessLoading}
         geoReady={geoReady}

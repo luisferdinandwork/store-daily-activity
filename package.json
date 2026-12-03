@@ -34,6 +34,7 @@
     "test:ops-dashboard": "tsx scripts/test-ops-dashboard.ts",
     "mock:bc-bin": "tsx scripts/mock-bc-bin-check.ts",
     "test:pdf-reflow": "tsx scripts/test-pdf-reflow.ts",
+    "test:geo-sampling": "tsx scripts/test-geo-sampling.ts",
     "test:petty-cash-period": "tsx scripts/test-petty-cash-period.ts",
     "test:petty-cash-flow": "dotenv -e .env.local -- tsx scripts/test-petty-cash-period-flow.ts",
     "test:petty-cash-reset": "dotenv -e .env.local -- tsx scripts/test-petty-cash-reset.ts",

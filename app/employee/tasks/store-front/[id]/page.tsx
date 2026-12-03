@@ -76,7 +76,7 @@ export default function StoreFrontDetailPage() {
   const router = useRouter();
   const taskId = params.id as string;
   const { requiresLocation } = useTaskLocationSetting('store_front');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData,          setTaskData]          = useState<StoreFrontData | null>(null);
   const [loading,           setLoading]           = useState(true);
@@ -208,7 +208,7 @@ export default function StoreFrontDetailPage() {
 
       <PageBody bottomBar={!readonly && !!taskData}>
         {!readonly && !loading && taskData && (
-          <AccessBanner
+          <AccessBanner desktop={desktop}
             accessStatus={accessStatus} accessLoading={accessLoading}
             geoReady={geoReady} geo={geo} geoError={geoError}
             onRefreshGeo={refreshGeo} onRefreshAccess={refreshAccess}

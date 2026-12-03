@@ -117,7 +117,7 @@ export default function MarketingCheckDetailPage() {
   const taskId = params.id as string;
 
   const { requiresLocation } = useTaskLocationSetting('marketing_check');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData, setTaskData] = useState<MarketingCheckData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -339,7 +339,7 @@ export default function MarketingCheckDetailPage() {
 
       <PageBody bottomBar={!readonly && !!taskData}>
         {!readonly && !loading && taskData && (
-          <AccessBanner
+          <AccessBanner desktop={desktop}
             accessStatus={accessStatus}
             accessLoading={accessLoading}
             geoReady={geoReady}

@@ -6,9 +6,8 @@
 // Sore, Malam — lib/cash-count-sessions.ts). The card shows the day as a
 // timeline of the five sessions; tapping one opens a bottom sheet where the
 // employee enters the total cash in the drawer, picks a co-scheduled colleague
-// as a witness, and the two take a selfie together. All five sessions are
-// mandatory — checkout is blocked until the ones due by that shift's end are
-// on record (requiredCashCountSessionsForShift).
+// as a witness, and the two take a selfie together. Not tied to the shift:
+// checkout never waits for it.
 
 import { useState } from 'react';
 import { Camera, Check, CheckCircle2, ChevronRight, Loader2, RotateCcw, Users, Wallet } from 'lucide-react';

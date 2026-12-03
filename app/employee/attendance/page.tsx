@@ -13,11 +13,15 @@
 // icon tiles (amber/violet/emerald 50-bg, 600-icon) and slim accent bars.
 //
 // Check-in is location-gated: while any shift still needs a check-in the page
-// samples a high-accuracy GPS fix, shows the distance to the store's geofence
-// (`geofence` from the GET) and keeps Check In disabled until the employee is
-// inside it. Tapping Check In sends that fix (re-sampled if it's stale) with
+// samples a fix (lib/client/location.ts — quick network fix + GPS, stops as
+// soon as a usable fix is inside the store's fence), shows the distance to the
+// store's geofence (`geofence` from the GET) and keeps Check In disabled until
+// the employee is inside it. The GPS starts while the page is still loading
+// when location is already allowed (primeLocation), so the card usually has a
+// fix waiting. Tapping Check In sends that fix (re-sampled if it's stale) with
 // its reported accuracy; the API re-validates with the same evaluateGeofence
-// (lib/geo.ts), so this UI is only a preview.
+// (lib/geo.ts), so this UI is only a preview. Laptops have no GPS — their
+// network guess gets its own wording (`desktop`, isCoarseFix).
 
 import { useState, useEffect } from 'react';
 import { useApi } from '@/lib/client/use-api';
@@ -36,14 +40,11 @@ import { STATUS } from '@/components/status/AttendanceStatus';
 import { cn, formatRupiah } from '@/lib/utils';
 import { toast } from 'sonner';
 import CashCountCard, { type CashCountPayload } from '@/components/employee/CashCountCard';
-import {
-  cashCountSessionLabels,
-  missingCashCountSessionsForShift,
-  type CashCountSession,
-} from '@/lib/cash-count-sessions';
 import { EmptyState, Notice, PageBody, Section, SkeletonBlocks } from '@/components/employee/ui';
 import { useGeo } from '@/lib/hooks/useGeo';
-import { evaluateGeofence, isPoorAccuracy, WEAK_GPS_TIP, type Geofence, type GeoPoint } from '@/lib/geo';
+import { primeLocation } from '@/lib/client/location';
+import { evaluateGeofence, isPoorAccuracy, locationTip, type Geofence, type GeoPoint } from '@/lib/geo';
+import { isCoarseFix } from '@/lib/geo-sampling';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -103,11 +104,14 @@ interface AttResponse {
   geofence?: Geofence | null;
 }
 
-type LocationCheck =
-  | { state: 'locating' }
+type LocationCheck = (
+  /** liveAccuracyM: the best fix so far while still searching. */
+  | { state: 'locating'; liveAccuracyM: number | null }
   | { state: 'unavailable'; message: string }
-  | { state: 'outside'; distanceM: number; radiusM: number; accuracyM: number | null }
-  | { state: 'inside'; distanceM: number | null; accuracyM: number | null };
+  /** coarse: a network/IP guess (> 1 km) — too rough to say where the employee is. */
+  | { state: 'outside'; distanceM: number; radiusM: number; accuracyM: number | null; coarse: boolean }
+  | { state: 'inside'; distanceM: number | null; accuracyM: number | null }
+) & { desktop: boolean };
 
 // ─── Shift glyph + soft accent ────────────────────────────────────────────────
 
@@ -185,18 +189,22 @@ function getMinutesElapsedSince(timeStr: string | null): number | null {
 
 function checkLocation(
   geo:      GeoPoint | null,
+  liveGeo:  GeoPoint | null,
   geoError: string | null,
   geoReady: boolean,
   geofence: Geofence | null,
+  desktop:  boolean,
 ): LocationCheck {
-  if (!geoReady) return { state: 'locating' };
-  if (geoError || !geo) return { state: 'unavailable', message: geoError ?? 'Izin lokasi belum diberikan.' };
+  if (!geoReady) {
+    return { state: 'locating', liveAccuracyM: liveGeo?.accuracy != null ? Math.round(liveGeo.accuracy) : null, desktop };
+  }
+  if (geoError || !geo) return { state: 'unavailable', message: geoError ?? 'Izin lokasi belum diberikan.', desktop };
   const accuracyM = geo.accuracy != null ? Math.round(geo.accuracy) : null;
-  if (!geofence) return { state: 'inside', distanceM: null, accuracyM };
+  if (!geofence) return { state: 'inside', distanceM: null, accuracyM, desktop };
   const v = evaluateGeofence(geo, geofence);
   return v.inside
-    ? { state: 'inside', distanceM: v.distanceM, accuracyM }
-    : { state: 'outside', distanceM: v.distanceM, radiusM: v.radiusM, accuracyM };
+    ? { state: 'inside', distanceM: v.distanceM, accuracyM, desktop }
+    : { state: 'outside', distanceM: v.distanceM, radiusM: v.radiusM, accuracyM, coarse: isCoarseFix(geo), desktop };
 }
 
 function fmtDistance(m: number): string {
@@ -204,7 +212,7 @@ function fmtDistance(m: number): string {
 }
 
 function fmtAccuracy(m: number | null): string {
-  return m != null ? ` · akurasi GPS ±${fmtDistance(m)}` : '';
+  return m != null ? ` · akurasi ±${fmtDistance(m)}` : '';
 }
 
 function SpinnerIcon({ className }: { className?: string }) {
@@ -216,7 +224,13 @@ function SpinnerIcon({ className }: { className?: string }) {
 function LocationNotice({ location, onRefresh }: { location: LocationCheck; onRefresh: () => void }) {
   switch (location.state) {
     case 'locating':
-      return <Notice tone="neutral" icon={SpinnerIcon}>Mencari sinyal GPS… (maks. 20 detik)</Notice>;
+      return (
+        <Notice tone="neutral" icon={SpinnerIcon}>
+          {location.liveAccuracyM != null
+            ? <>Memastikan lokasi… akurasi saat ini ±{fmtDistance(location.liveAccuracyM)}</>
+            : location.desktop ? 'Mencari lokasi laptop…' : 'Mencari lokasi…'}
+        </Notice>
+      );
     case 'unavailable':
       return (
         <Notice
@@ -229,6 +243,22 @@ function LocationNotice({ location, onRefresh }: { location: LocationCheck; onRe
         </Notice>
       );
     case 'outside':
+      // A network/IP guess (laptops, phones with GPS off) can be kilometres
+      // off — don't tell the employee they're "3 km away" as if it were fact.
+      if (location.coarse) {
+        return (
+          <Notice
+            tone="warning"
+            icon={NavigationOff}
+            title="Lokasi belum akurat"
+            action={{ label: 'Perbarui', onClick: onRefresh, icon: RefreshCw }}
+          >
+            Lokasi {location.desktop ? 'laptop' : 'HP'} ini hanya perkiraan dari jaringan
+            {location.accuracyM != null && <> (±{fmtDistance(location.accuracyM)})</>}, terlalu kasar untuk memastikan kamu di toko.{' '}
+            {locationTip(location.desktop)}
+          </Notice>
+        );
+      }
       return (
         <Notice
           tone="warning"
@@ -238,7 +268,7 @@ function LocationNotice({ location, onRefresh }: { location: LocationCheck; onRe
         >
           Kamu terdeteksi {fmtDistance(location.distanceM)} dari toko (batas {fmtDistance(location.radiusM)}){fmtAccuracy(location.accuracyM)}.{' '}
           {isPoorAccuracy(location.accuracyM)
-            ? <>Sinyal GPS lemah — lokasi bisa meleset. {WEAK_GPS_TIP} Lalu tekan Perbarui.</>
+            ? <>{location.desktop ? 'Lokasi laptop tidak akurat' : 'Sinyal GPS lemah'} — lokasi bisa meleset. {locationTip(location.desktop)}{location.desktop ? '' : ' Lalu tekan Perbarui.'}</>
             : 'Absen masuk hanya bisa dilakukan di toko.'}
         </Notice>
       );
@@ -297,10 +327,8 @@ function CashInput({
 
 // ─── Per-shift card ───────────────────────────────────────────────────────────
 
-function ShiftCard({ slot, cashCountMissing, location, onRefreshLocation, onAction }: {
+function ShiftCard({ slot, location, onRefreshLocation, onAction }: {
   slot:              ShiftSlot;
-  /** Cash-count sessions this shift still needs on record before checkout. */
-  cashCountMissing:  CashCountSession[];
   location:          LocationCheck;
   onRefreshLocation: () => void;
   onAction: (
@@ -519,12 +547,6 @@ function ShiftCard({ slot, cashCountMissing, location, onRefreshLocation, onActi
                 </Button>
 
                 {onBreak && <p className="text-center text-[11px] text-muted-foreground">Return from break first to check out</p>}
-                {!onBreak && cashCountMissing.length > 0 && (
-                  <p className="flex items-center justify-center gap-1 text-center text-[11px] font-medium text-amber-600">
-                    <AlertTriangle className="h-3 w-3 flex-shrink-0" />
-                    Selesaikan Hitung Kas Kasir sesi {cashCountSessionLabels(cashCountMissing)} untuk absen pulang
-                  </p>
-                )}
               </div>
             )}
 
@@ -565,10 +587,18 @@ export default function EmployeeAttendancePage() {
     if (att.error) toast.error('Failed to load attendance data');
   }, [att.error]);
 
-  // Only ask for location while there's still a shift to check into.
+  // Only ask for location while there's still a shift to check into. The
+  // store's fence lets sampling stop as soon as a usable fix is inside it.
   const needsCheckIn = slots.some(s => !s.attendance);
-  const { geo, geoError, geoReady, refresh: refreshGeo, recentOrRefresh } = useGeo(needsCheckIn);
-  const location = checkLocation(geo, geoError, geoReady, geofence);
+  const shiftsKnown = att.data != null;
+
+  // Location already allowed → start finding it while the shifts still load
+  // (no prompt); the hook below then joins that run instead of starting cold.
+  useEffect(() => { if (!shiftsKnown || needsCheckIn) primeLocation(); }, [shiftsKnown, needsCheckIn]);
+
+  const { geo, liveGeo, geoError, geoReady, desktop, refresh: refreshGeo, recentOrRefresh } =
+    useGeo(needsCheckIn, { fence: geofence });
+  const location = checkLocation(geo, liveGeo, geoError, geoReady, geofence, desktop);
 
   async function handleAction(
     action:     string,
@@ -699,7 +729,6 @@ export default function EmployeeAttendancePage() {
               <ShiftCard
                 key={slot.schedule.scheduleId}
                 slot={slot}
-                cashCountMissing={missingCashCountSessionsForShift(slot.schedule.shift, countedSessions)}
                 location={location}
                 onRefreshLocation={refreshGeo}
                 onAction={handleAction}

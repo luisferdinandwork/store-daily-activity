@@ -74,7 +74,7 @@ export default function CekBinDetailPage() {
   const taskId = params.id as string;
 
   const { requiresLocation } = useTaskLocationSetting('cek_bin');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData,      setTaskData]      = useState<CekBinData | null>(null);
   const [loading,       setLoading]       = useState(true);
@@ -160,7 +160,7 @@ export default function CekBinDetailPage() {
 
       <PageBody>
         {!finished && !loading && taskData && (
-          <AccessBanner accessStatus={accessStatus} accessLoading={accessLoading} geoReady={geoReady}
+          <AccessBanner desktop={desktop} accessStatus={accessStatus} accessLoading={accessLoading} geoReady={geoReady}
             geo={geo} geoError={geoError} onRefreshGeo={refreshGeo} onRefreshAccess={refreshAccess}
             requireGeo={requiresLocation} allowWithoutGeo />
         )}

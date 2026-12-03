@@ -146,14 +146,22 @@ export function isPoorAccuracy(accuracyM: number | null | undefined): boolean {
   return accuracyM != null && accuracyM > POOR_ACCURACY_M;
 }
 
-/** Tips for getting a better fix — shown when the reported accuracy is weak. */
+/** Tips for getting a better fix on a phone — shown when the reported accuracy is weak. */
 export const WEAK_GPS_TIP =
   'Pastikan GPS aktif dan izin lokasi browser diatur ke "lokasi akurat/tepat" (bukan perkiraan), lalu coba dekat pintu atau jendela toko.';
 
-/** Indonesian rejection message for an outside-the-fence verdict. */
-export function geofenceErrorMessage(v: GeofenceVerdict): string {
+/** Laptop/desktop tips — no GPS chip, the position is guessed from Wi-Fi or the IP address. */
+export const LAPTOP_LOCATION_TIP =
+  'Laptop tidak punya GPS, jadi lokasinya ditebak dari Wi-Fi atau jaringan internet dan bisa meleset jauh. Nyalakan Wi-Fi (jangan hanya kabel LAN) dan aktifkan Layanan lokasi Windows (Pengaturan → Privasi & keamanan → Lokasi), lalu tekan Perbarui. Hasil paling akurat: absen dari HP.';
+
+export function locationTip(desktop: boolean): string {
+  return desktop ? LAPTOP_LOCATION_TIP : WEAK_GPS_TIP;
+}
+
+/** Indonesian rejection message for an outside-the-fence verdict (`desktop` = laptop wording). */
+export function geofenceErrorMessage(v: GeofenceVerdict, opts?: { desktop?: boolean }): string {
   const base = `Kamu terdeteksi ${v.distanceM}m dari toko (batas: ${v.radiusM}m).`;
   return isPoorAccuracy(v.accuracyM)
-    ? `${base} Sinyal GPS lemah (akurasi ±${v.accuracyM}m). ${WEAK_GPS_TIP}`
+    ? `${base} ${opts?.desktop ? 'Lokasi laptop tidak akurat' : 'Sinyal GPS lemah'} (akurasi ±${v.accuracyM}m). ${locationTip(!!opts?.desktop)}`
     : `${base} Pastikan kamu berada di dalam toko dan coba lagi.`;
 }

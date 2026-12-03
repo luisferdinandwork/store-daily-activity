@@ -34,7 +34,7 @@ import { Notice } from '@/components/employee/ui';
 import { useGeo, type GeoPoint } from '@/lib/hooks/useGeo';
 import { useAccessStatus, type AccessStatus } from '@/lib/hooks/useAccessStatus';
 import { useTaskLocationSetting } from '@/lib/hooks/useTaskLocationSetting';
-import { isPoorAccuracy, WEAK_GPS_TIP } from '@/lib/geo';
+import { isPoorAccuracy, locationTip } from '@/lib/geo';
 import { BREAK_REMINDER_MINUTES, breakClock, isBreakOverdue } from '@/lib/break-reminder';
 
 export interface AccessGuardSlots {
@@ -101,7 +101,7 @@ function AccessGuardWithGeo({
   scheduleId, storeId, taskStatus, taskType, children,
 }: Omit<AccessGuardProps, 'requireGeo'>) {
   const readonly = taskStatus === 'completed' || taskStatus === 'verified';
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(!readonly);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(!readonly);
   const { accessStatus, accessLoading, refreshAccess } =
     useAccessStatus(scheduleId, storeId, geo, geoReady, taskStatus, taskType);
 
@@ -125,6 +125,7 @@ function AccessGuardWithGeo({
       onRefreshGeo={refreshGeo}
       onRefreshAccess={refreshAccess}
       requireGeo
+      desktop={desktop}
     />
   );
 
@@ -185,7 +186,7 @@ function AccessGuardNoGeo({
 
 export function AccessBanner({
   accessStatus, accessLoading, geoReady, geo, geoError,
-  onRefreshGeo, onRefreshAccess, requireGeo = true, allowWithoutGeo = false,
+  onRefreshGeo, onRefreshAccess, requireGeo = true, allowWithoutGeo = false, desktop = false,
 }: {
   accessStatus: AccessStatus | null;
   accessLoading: boolean;
@@ -197,11 +198,13 @@ export function AccessBanner({
   requireGeo?: boolean;
   /** Geo is checked when available, but a missing fix doesn't block (store-front). */
   allowWithoutGeo?: boolean;
+  /** Laptop/desktop browser (useGeo's `desktop`) — laptop tips instead of GPS ones. */
+  desktop?: boolean;
 }) {
   if (!geoReady || accessLoading) {
     return (
       <Notice tone="neutral" icon={SpinnerIcon}>
-        {!geoReady ? 'Mencari sinyal GPS… (maks. 20 detik)' : 'Memeriksa akses…'}
+        {!geoReady ? (desktop ? 'Mencari lokasi laptop…' : 'Mencari lokasi…') : 'Memeriksa akses…'}
       </Notice>
     );
   }
@@ -267,7 +270,7 @@ export function AccessBanner({
         {storageCount > 0 && (
           <> Receiving bisa dikonfirmasi di toko atau di {storageCount === 1 ? 'lokasi storage' : `salah satu dari ${storageCount} lokasi storage`} toko ini.</>
         )}
-        {isPoorAccuracy(accessStatus.accuracyM) && <> Sinyal GPS lemah — lokasi bisa meleset. {WEAK_GPS_TIP} Lalu tekan Perbarui.</>}
+        {isPoorAccuracy(accessStatus.accuracyM) && <> {desktop ? 'Lokasi laptop tidak akurat' : 'Sinyal GPS lemah'} — lokasi bisa meleset. {locationTip(desktop)}{desktop ? '' : ' Lalu tekan Perbarui.'}</>}
       </Notice>
     );
   }

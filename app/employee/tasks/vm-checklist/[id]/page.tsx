@@ -75,7 +75,7 @@ export default function VmChecklistDetailPage() {
   const router = useRouter();
   const taskId = params.id as string;
   const { requiresLocation } = useTaskLocationSetting('vm_checklist');
-  const { geo, geoError, geoReady, refresh: refreshGeo } = useGeo(requiresLocation);
+  const { geo, geoError, geoReady, desktop, refresh: refreshGeo } = useGeo(requiresLocation);
 
   const [taskData,   setTaskData]   = useState<VmChecklistData | null>(null);
   const [loading,    setLoading]    = useState(true);
@@ -169,7 +169,7 @@ export default function VmChecklistDetailPage() {
 
       <PageBody bottomBar={!readonly && !!taskData}>
         {!readonly && !loading && taskData && (
-          <AccessBanner
+          <AccessBanner desktop={desktop}
             accessStatus={accessStatus} accessLoading={accessLoading}
             geoReady={geoReady} geo={geo} geoError={geoError}
             onRefreshGeo={refreshGeo} onRefreshAccess={refreshAccess}
