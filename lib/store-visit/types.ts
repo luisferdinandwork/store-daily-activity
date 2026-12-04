@@ -1,3 +1,4 @@
+import type { VisitIssueView } from './issues';
 export type VisitCategory = 'in_city' | 'out_city';
 export const VISIT_CATEGORY_LABELS = { in_city: 'Dalam kota', out_city: 'Luar kota' };
 
@@ -57,10 +58,14 @@ export interface StoreVisitRecord {
 export interface VisitDetail {
   store: VisitStore;
   canSubmit: boolean;
+  /** Issues raised on earlier visits to this store that are not Completed yet. */
+  openIssues: VisitIssueView[];
 }
 /** GET /api/ops/store-visits/result/[visitId] — one saved visit, for the Report's preview. */
 export interface VisitResult extends StoreVisitRecord {
   storeName: string;
   storeNo: string;
   areaName: string;
+  /** Issues raised on this visit, with their current status. */
+  issues: VisitIssueView[];
 }

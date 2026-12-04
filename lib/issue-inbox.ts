@@ -29,6 +29,22 @@ export interface InboxIssue {
   assignedToRoles?: { id: number; code: string; label: string }[];
   store: { id: string; name: string; areaId: string | null; areaName: string | null };
   reporter: { id: string; name: string; nik: string };
+  /** Set when Ops raised it during a Visit Toko (issues.store_visit_id). */
+  storeVisitId?: string | null;
+}
+
+/** Raised by Ops during a Visit Toko (not by the store's staff). */
+export const isVisitIssue = (i: Pick<InboxIssue, 'storeVisitId'>) => !!i.storeVisitId;
+
+/** Label of the "Dari visit" mark — one name across panels. */
+export const VISIT_ISSUE_LABEL = 'Dari visit';
+
+/**
+ * The step Ops may take next. A visit issue may be closed straight from In Review
+ * (Ops checked it on site) — only where the panel can close Ops issues (`allowVisitClose`).
+ */
+export function visitCloseAllowed(i: Pick<InboxIssue, 'status' | 'storeVisitId'>, allowVisitClose: boolean): boolean {
+  return allowVisitClose && isVisitIssue(i) && i.status === 'in_review';
 }
 
 export const inboxStatusLabel = (s: InboxStatus) => STATUS_LABELS[s];
@@ -64,7 +80,17 @@ export interface InboxFilters {
   storeId: string; // 'all' | store id
   areaId: string; // 'all' | area id ('' = no area)
   period: PeriodKey;
+  /** Who raised it: the store's staff, or Ops during a Visit Toko. */
+  source: SourceKey;
 }
+
+export type SourceKey = 'all' | 'visit' | 'store';
+
+export const SOURCE_OPTIONS: { key: SourceKey; label: string }[] = [
+  { key: 'all', label: 'Any source' },
+  { key: 'visit', label: 'Dari visit Ops' },
+  { key: 'store', label: 'From the store' },
+];
 
 export const DEFAULT_FILTERS: InboxFilters = {
   search: '',
@@ -72,11 +98,12 @@ export const DEFAULT_FILTERS: InboxFilters = {
   storeId: 'all',
   areaId: 'all',
   period: 'all',
+  source: 'all',
 };
 
 /** True while anything other than the status chips narrows the list. */
 export const hasActiveFilters = (f: InboxFilters) =>
-  f.search.trim() !== '' || f.storeId !== 'all' || f.areaId !== 'all' || f.period !== 'all';
+  f.search.trim() !== '' || f.storeId !== 'all' || f.areaId !== 'all' || f.period !== 'all' || f.source !== 'all';
 
 // ─── Search ──────────────────────────────────────────────────────────────────
 
@@ -91,6 +118,7 @@ function haystack(i: InboxIssue): string {
     i.id,
     issueRef(i.id),
     inboxStatusLabel(i.status),
+    isVisitIssue(i) ? `${VISIT_ISSUE_LABEL} visit ops` : '',
   ]
     .join(' ')
     .toLowerCase();
@@ -115,6 +143,7 @@ export function applyScopeFilters(issues: InboxIssue[], f: InboxFilters, now = n
       (f.storeId === 'all' || i.store.id === f.storeId) &&
       (f.areaId === 'all' || (i.store.areaId ?? '') === f.areaId) &&
       inPeriod(i.createdAt, f.period, now) &&
+      (f.source === 'all' || (f.source === 'visit') === isVisitIssue(i)) &&
       matchesSearch(i, f.search),
   );
 }

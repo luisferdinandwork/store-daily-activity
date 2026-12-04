@@ -6,6 +6,9 @@
 //   completed — Ops gives final closure, but ONLY once the reporter has
 //               already marked the issue "solved" (employee-only, see
 //               /api/employee/issues/[id]) — never the other way around.
+//               Exception: an issue Ops raised on a Visit Toko
+//               (issues.store_visit_id) may also be closed straight from
+//               in_review — Ops checked it on site; the store's PICs are told.
 //
 // Important:
 // - Next.js 15/16 dynamic params are Promise-based.
@@ -35,6 +38,7 @@ import {
 } from '@/lib/db/utils/issues';
 import { reopenStoreClosingHoldForIssue } from '@/lib/db/utils/store-closing';
 import { isStoreHidden } from '@/lib/db/utils/it-only-stores';
+import { announceVisitIssueCompleted } from '@/lib/db/utils/visit-issues';
 
 const VALID_STATUSES: IssueStatus[] = ['in_review', 'completed'];
 
@@ -107,6 +111,7 @@ export async function PATCH(
         status: issues.status,
         assignedToRoleId: issues.assignedToRoleId,
         reviewedAt: issues.reviewedAt,
+        storeVisitId: issues.storeVisitId,
         storeAreaId: stores.areaId,
       })
       .from(issues)
@@ -125,7 +130,9 @@ export async function PATCH(
       );
     }
 
-    if (requestedStatus === 'completed' && target.status !== 'solved') {
+    const fromVisit = target.storeVisitId != null;
+    const canClose = target.status === 'solved' || (fromVisit && target.status === 'in_review');
+    if (requestedStatus === 'completed' && !canClose) {
       return NextResponse.json(
         { error: 'This issue must be resolved by the reporter before it can be marked complete.' },
         { status: 409 },
@@ -183,6 +190,7 @@ export async function PATCH(
         body: 'Ops confirmed the resolution. Issue closed.',
         excludeUserId: actor.id,
       });
+      if (fromVisit) await announceVisitIssueCompleted({ id: issueId, title: updated.title, storeId: target.storeId }, actor.id);
     }
 
     return NextResponse.json({

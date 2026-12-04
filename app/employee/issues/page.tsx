@@ -51,6 +51,7 @@ import {
   ActionButton, BottomSheet, EmptyState, Notice, SkeletonBlocks, inputClass,
 } from '@/components/employee/ui';
 import CameraCapture from '@/components/shared/CameraCapture';
+import { VisitIssueChip } from '@/components/issues/VisitIssueChip';
 import {
   type Issue,
   type IssueStatus,
@@ -142,6 +143,7 @@ function IssueCard({ issue, onClick }: { issue: Issue; onClick: () => void }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-foreground">{issue.title}</p>
+          {issue.storeVisitId && <VisitIssueChip by={issue.reporterName} className="mt-1" />}
           <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{issue.description}</p>
         </div>
         <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5" />
@@ -793,6 +795,12 @@ function IssueDetail({
 
       <div className="mx-auto flex w-full max-w-md flex-col gap-5 px-4 pb-24 pt-4">
         {actionError && <Notice tone="error">{actionError}</Notice>}
+
+        {issue.storeVisitId && issue.status !== 'completed' && (
+          <Notice tone="info" title="Dari visit Ops">
+            Dicatat oleh {issue.reporterName || 'Ops'} saat visit toko. Perbaiki masalahnya, lalu PIC 1 menandai issue ini Solved. Ops juga bisa menutupnya setelah memeriksa.
+          </Notice>
+        )}
 
         {issue.isStoreClosingHold && issue.status !== 'completed' && (
           <Notice tone="warning" title="Store Closing On Hold">

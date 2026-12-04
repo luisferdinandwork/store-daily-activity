@@ -151,6 +151,7 @@ export default function OpsIssuesPage() {
           issue={selected}
           theme="indigo"
           updating={updating}
+          allowVisitClose
           onAdvance={handleAdvance}
           onClose={() => setSelected(null)}
         />

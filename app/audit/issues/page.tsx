@@ -19,6 +19,7 @@ import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { STATUS_LABELS as ISSUE_STATUS_LABELS } from '@/lib/issues';
 import { IssueAttachments } from '@/components/shared/IssueAttachments';
+import { VisitIssueChip } from '@/components/issues/VisitIssueChip';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,8 @@ interface AuditIssue {
   assignedToRoles?: AssignedIssueRole[];
   store: { id: string; name: string; areaId: string | null; areaName: string | null };
   reporter: { id: string; name: string; nik: string };
+  /** Raised by Ops during a Visit Toko. */
+  storeVisitId?: string | null;
 }
 
 // ─── Status config ──────────────────────────────────────────────────────────
@@ -119,6 +122,7 @@ function IssueDrawer({ issue, onClose, onAdvance, updating }: {
                 <span className="text-[11px] text-slate-400">{relativeTime(issue.createdAt)}</span>
               </div>
               <p className="mt-1.5 text-lg font-bold leading-snug text-slate-900">{issue.title}</p>
+              {issue.storeVisitId && <VisitIssueChip by={issue.reporter.name} className="mt-1" />}
             </div>
             <button onClick={onClose} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400 hover:bg-slate-200">
               <X className="h-4 w-4" />
@@ -240,7 +244,7 @@ function IssueRow({ issue, onClick }: { issue: AuditIssue; onClick: () => void }
       className="group w-full rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-all hover:border-amber-200 hover:shadow-md"
     >
       <div className="mb-2 flex items-start justify-between gap-3">
-        <p className="line-clamp-1 text-sm font-bold leading-snug text-slate-800">{issue.title}</p>
+        <p className="flex min-w-0 items-center gap-1.5 text-sm font-bold leading-snug text-slate-800"><span className="line-clamp-1">{issue.title}</span>{issue.storeVisitId && <VisitIssueChip by={issue.reporter.name} />}</p>
         <StatusBadge status={issue.status} />
       </div>
       <p className="mb-3 line-clamp-2 text-xs leading-relaxed text-slate-500">{issue.description}</p>

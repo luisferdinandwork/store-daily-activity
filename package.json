@@ -42,6 +42,7 @@
     "test:petty-cash-reset": "dotenv -e .env.local -- tsx scripts/test-petty-cash-reset.ts",
     "test:setoran": "dotenv -e .env.local -- tsx scripts/test-setoran-access.ts",
     "test:issue-solve-pic1": "dotenv -e .env.local -- tsx scripts/test-issue-solve-pic1.ts",
+    "test:visit-issues": "dotenv -e .env.local -- tsx scripts/test-visit-issues.ts",
     "test:store-closing-hold": "dotenv -e .env.local -- tsx scripts/test-store-closing-hold.ts"
   },
   "dependencies": {

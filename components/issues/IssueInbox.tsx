@@ -27,6 +27,8 @@ import {
   DEFAULT_FILTERS,
   INBOX_STATUSES,
   PERIOD_OPTIONS,
+  SOURCE_OPTIONS,
+  isVisitIssue,
   SORT_OPTIONS,
   applyScopeFilters,
   areaOptions,
@@ -41,6 +43,7 @@ import {
   sortIssues,
   storeOptions,
   type InboxFilters,
+  type SourceKey,
   type InboxIssue,
   type InboxStatus,
   type PeriodKey,
@@ -48,6 +51,7 @@ import {
   type SortKey,
 } from '@/lib/issue-inbox';
 import { STATUS_CFG, StatusBadge, THEME, type InboxTheme } from './shared';
+import { VisitIssueChip } from './VisitIssueChip';
 
 const PAGE_SIZE = 25;
 
@@ -181,6 +185,7 @@ function IssueTableRow({
       <td className="px-3 py-2.5 align-top">
         <p className="flex items-center gap-1.5">
           <span className="truncate text-sm font-semibold text-slate-900">{issue.title}</span>
+          {isVisitIssue(issue) && <VisitIssueChip by={issue.reporter.name} />}
           {photos > 0 && (
             <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-slate-400" title={`${photos} attachment${photos === 1 ? '' : 's'}`}>
               <Paperclip className="h-3 w-3" />
@@ -241,6 +246,7 @@ function IssueCard({
         <span className="text-[11px] text-slate-400">{relativeTime(issue.createdAt)}</span>
       </span>
       <span className="line-clamp-2 text-[15px] font-semibold leading-snug text-slate-900">{issue.title}</span>
+      {isVisitIssue(issue) && <VisitIssueChip by={issue.reporter.name} className="self-start" />}
       <span className="line-clamp-1 text-xs text-slate-500">{issue.description}</span>
       <span className="truncate text-[11px] text-slate-500">
         <span className="font-medium text-slate-700">{issue.store.name}</span>
@@ -297,6 +303,7 @@ export function IssueInbox({
   };
 
   const stores = useMemo(() => storeOptions(issues), [issues]);
+  const hasVisitIssues = useMemo(() => issues.some(isVisitIssue), [issues]);
   const areas = useMemo(() => areaOptions(issues), [issues]);
 
   // Stores narrow to the chosen area, so the two pickers never contradict.
@@ -401,6 +408,20 @@ export function IssueInbox({
               <option key={p.key} value={p.key}>{p.label}</option>
             ))}
           </FilterSelect>
+          {(hasVisitIssues || filters.source !== 'all') && (
+            <FilterSelect
+              label="Filter by source"
+              value={filters.source}
+              onChange={(v) => patch({ source: v as SourceKey })}
+              active={filters.source !== 'all'}
+              theme={theme}
+              className="@3xl:w-40"
+            >
+              {SOURCE_OPTIONS.map((o) => (
+                <option key={o.key} value={o.key}>{o.label}</option>
+              ))}
+            </FilterSelect>
+          )}
           <div className="flex min-w-0 gap-2">
             <FilterSelect
               label="Sort by"

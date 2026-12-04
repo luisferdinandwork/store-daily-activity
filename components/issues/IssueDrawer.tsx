@@ -15,10 +15,13 @@ import {
   inboxStatusLabel,
   issueRef,
   relativeTime,
+  isVisitIssue,
+  visitCloseAllowed,
   type InboxIssue,
   type InboxStatus,
 } from '@/lib/issue-inbox';
 import { STATUS_CFG, StatusBadge, THEME, type InboxTheme } from './shared';
+import { VisitIssueChip } from './VisitIssueChip';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -35,14 +38,20 @@ export function IssueDrawer({
   updating,
   onClose,
   onAdvance,
+  allowVisitClose = false,
 }: {
   issue: InboxIssue;
   theme: InboxTheme;
   updating: boolean;
   onClose: () => void;
   onAdvance: (id: string, next: InboxStatus) => void;
+  /** This panel may close a Visit Toko issue straight from In Review (Ops). */
+  allowVisitClose?: boolean;
 }) {
-  const cfg = STATUS_CFG[issue.status];
+  const fromVisit = isVisitIssue(issue);
+  const cfg = visitCloseAllowed(issue, allowVisitClose)
+    ? { ...STATUS_CFG.solved, action: 'Mark Complete (checked by Ops)' }
+    : STATUS_CFG[issue.status];
   const currentIdx = INBOX_STATUSES.indexOf(issue.status);
 
   return (
@@ -66,6 +75,7 @@ export function IssueDrawer({
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[11px] font-semibold text-slate-400">#{issueRef(issue.id)}</span>
                 <StatusBadge status={issue.status} />
+                {fromVisit && <VisitIssueChip by={issue.reporter.name} />}
               </div>
               <p className="mt-1.5 text-lg font-bold leading-snug text-slate-900">{issue.title}</p>
             </div>
@@ -119,7 +129,9 @@ export function IssueDrawer({
             <Field label="Area">{issue.store.areaName ?? '—'}</Field>
             <Field label="Reported by">
               {issue.reporter.name}
-              <span className="block text-[11px] font-normal text-slate-400">NIK {issue.reporter.nik}</span>
+              <span className="block text-[11px] font-normal text-slate-400">
+                NIK {issue.reporter.nik}{fromVisit && ' · during a store visit'}
+              </span>
             </Field>
             <Field label="Reported">
               {fmtIssueDate(issue.createdAt)}
@@ -151,7 +163,14 @@ export function IssueDrawer({
             </div>
           )}
 
-          {issue.reviewedAt && (
+          {fromVisit && issue.status === 'in_review' && (
+            <p className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-5 text-sky-800">
+              Raised by Ops during a store visit, so it starts In Review. The store&apos;s PIC 1 marks it Solved once fixed
+              {allowVisitClose ? '; Ops can also close it here after checking it.' : '.'}
+            </p>
+          )}
+
+          {issue.reviewedAt && !fromVisit && (
             <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
               <Eye className="h-4 w-4 shrink-0 text-emerald-500" />
               <p className="text-xs text-emerald-700">Reviewed {relativeTime(issue.reviewedAt)}</p>

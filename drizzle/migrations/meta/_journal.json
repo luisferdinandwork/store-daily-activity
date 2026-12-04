@@ -407,6 +407,13 @@
       "when": 1796285572617,
       "tag": "0057_push_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796351374786,
+      "tag": "0058_store_visit_issues",
+      "breakpoints": true
     }
   ]
 }

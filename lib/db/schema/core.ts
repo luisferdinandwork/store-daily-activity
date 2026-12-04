@@ -19,6 +19,8 @@ import {
   storeStatusEnum,
 } from './enums';
 import { userRoles, employeeTypes, shifts } from './lookups';
+// Lazy reference only (issues.store_visit_id) — store-visits.ts imports core too.
+import { storeVisits } from './store-visits';
 
 // ─── Area ─────────────────────────────────────────────────────────────────────
 
@@ -404,10 +406,15 @@ export const issues = pgTable('issues', {
   reviewedBy: text('reviewed_by').references(() => users.id),
   reviewedAt: timestamp('reviewed_at'),
 
+  // Set when Ops raised the issue during a Visit Toko (migration 0058): the
+  // issue belongs to the VISITED store and starts In Review. NULL = a store issue.
+  storeVisitId: text('store_visit_id').references(() => storeVisits.id, { onDelete: 'set null' }),
+
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 }, (t) => ({
   reporterIdx:     index('issues_reporter_idx').on(t.userId),
+  storeVisitIdx:   index('issues_store_visit_idx').on(t.storeVisitId),
   storeIdx:        index('issues_store_idx').on(t.storeId),
   assignedRoleIdx: index('issues_assigned_role_idx').on(t.assignedToRoleId),
   statusIdx:       index('issues_status_idx').on(t.status),

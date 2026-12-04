@@ -70,6 +70,8 @@ export type SerializedIssue = {
   baUploadedAt: Date | null;
   solvedBy: string | null;
   solvedAt: Date | null;
+  /** Raised by Ops during a Visit Toko (issues.store_visit_id). */
+  storeVisitId: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -102,6 +104,7 @@ const ISSUE_SELECT = {
   solvedAt: issues.solvedAt,
   reviewedBy: issues.reviewedBy,
   reviewedAt: issues.reviewedAt,
+  storeVisitId: issues.storeVisitId,
   createdAt: issues.createdAt,
   updatedAt: issues.updatedAt,
 };
@@ -237,6 +240,7 @@ export function serializeIssue(issue: Issue, assignedRoles: IssueAssignedRole[] 
     baUploadedAt: issue.baUploadedAt,
     solvedBy: issue.solvedBy,
     solvedAt: issue.solvedAt,
+    storeVisitId: issue.storeVisitId ?? null,
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
   };

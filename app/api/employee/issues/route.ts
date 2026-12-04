@@ -90,6 +90,14 @@ export async function GET(req: Request) {
 
   const roleMap = await loadIssueAssignedRoles(rows.map((row) => row.id));
 
+  // Issues Ops raised on a Visit Toko say who wrote them (staff don't know the Ops account).
+  const visitReporterIds = [...new Set(rows.filter((r) => r.storeVisitId).map((r) => r.userId))];
+  const reporterNames = new Map(
+    visitReporterIds.length
+      ? (await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, visitReporterIds))).map((u) => [u.id, u.name])
+      : [],
+  );
+
   // A PIC 1 can mark ANY sent issue of their store solved (not just their own),
   // so the list below — every non-draft issue of the home store, whoever
   // reported it, removed or moved reporters included — is exactly what they need.
@@ -100,6 +108,7 @@ export async function GET(req: Request) {
 
   const out = rows.map((row) => ({
     ...serializeIssue(row, roleMap.get(row.id) ?? []),
+    reporterName: row.storeVisitId ? reporterNames.get(row.userId) ?? null : null,
     ...computeIssuePermissionFlags(row, userId, {
       isStoreClosingHold: holdIssueIdSet.has(row.id),
       sameStore: true,

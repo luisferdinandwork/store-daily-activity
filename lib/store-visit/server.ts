@@ -10,6 +10,7 @@ import { buildReportStore, calendarWeeks, type VisitReport, type VisitUpcoming }
 import { visitProgress } from './rules';
 import { getHiddenStores, isStoreHidden, notHiddenArea, notHiddenStore } from '@/lib/db/utils/it-only-stores';
 import type { VisitResult, VisitStore } from './types';
+import { listVisitIssues } from '@/lib/db/utils/visit-issues';
 
 export async function visitActor() {
   const guard = await guardApi(['ops', 'it']);
@@ -182,5 +183,6 @@ export async function visitResult(visitId: string, actor: OpsActorRecord): Promi
   return {
     ...visit, visitedAt: visit.visitedAt.toISOString(), visitorName: row.visitorName,
     storeName: row.storeName, storeNo: row.storeNo, areaName: row.areaName,
+    issues: await listVisitIssues({ visitId: visit.id }),
   };
 }

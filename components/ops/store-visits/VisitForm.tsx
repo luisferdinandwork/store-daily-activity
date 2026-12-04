@@ -9,6 +9,8 @@ import { ProgressBar } from '@/components/ops/store-visits/shared';
 import type { VisitDetail, VisitPhotoGeo } from '@/lib/store-visit/types';
 import { createVisitId } from '@/lib/store-visit/client';
 import { VISIT_FIELDS, VISIT_FIELD_MAX } from '@/lib/store-visit/fields';
+import { visitIssuePhotoField } from '@/lib/store-visit/issues';
+import { VisitIssueSection, type IssueDraft } from '@/components/ops/store-visits/VisitIssues';
 
 type Capture = { file: File; preview: string; geo: VisitPhotoGeo };
 async function location(): Promise<VisitPhotoGeo> {
@@ -28,6 +30,9 @@ export default function VisitForm({ detail, onDone }: { detail: VisitDetail; onD
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [photos, setPhotos] = useState<Record<string, Capture>>({});
   const [cameraKey, setCameraKey] = useState<string | null>(null);
+  // Issues Ops raises at this store — sent with the visit, nothing saved before.
+  const [issues, setIssues] = useState<IssueDraft[]>([]);
+  const [editingIssue, setEditingIssue] = useState<IssueDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const urls = useRef<string[]>([]);
@@ -37,6 +42,13 @@ export default function VisitForm({ detail, onDone }: { detail: VisitDetail; onD
     const key = cameraKey;
     setCameraKey(null);
     if (!key) return;
+    if (key === 'issue') {
+      // Issue photos need no geotag of their own: the visit itself is geofenced.
+      const preview = URL.createObjectURL(file);
+      urls.current.push(preview);
+      setEditingIssue((d) => (d ? { ...d, photos: [...d.photos, { file, preview }] } : d));
+      return;
+    }
     setBusy(true); setError('');
     try {
       const geo = await location();
@@ -53,17 +65,22 @@ export default function VisitForm({ detail, onDone }: { detail: VisitDetail; onD
   const steps = VISIT_FIELDS.length + 1;
   const stepsDone = filled + (photos.store ? 1 : 0);
 
+  const editingHasText = !!editingIssue && (!!editingIssue.title.trim() || !!editingIssue.description.trim() || editingIssue.photos.length > 0);
+
   async function submit() {
+    if (editingHasText) { setError('Simpan atau batalkan issue yang sedang ditulis sebelum mengirim visit.'); return; }
     setBusy(true); setError('');
     try {
       const geo = await location();
       const form = new FormData();
-      form.append('data', JSON.stringify({ id, fields: texts, geo, photos: { store: photos.store.geo } }));
+      const issuePayload = issues.map((i) => ({ title: i.title, description: i.description, roleIds: i.roleIds, photos: i.photos.length }));
+      form.append('data', JSON.stringify({ id, fields: texts, geo, photos: { store: photos.store.geo }, issues: issuePayload }));
       form.append('store', photos.store.file);
+      issues.forEach((issue, i) => issue.photos.forEach((p, n) => form.append(visitIssuePhotoField(i, n), p.file)));
       const res = await fetch(`/api/ops/store-visits/${detail.store.id}`, { method: 'POST', body: form });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Visit gagal disimpan.');
-      toast.success('Visit berhasil disimpan dengan foto dan geotag.');
+      toast.success(issues.length ? `Visit dan ${issues.length} issue berhasil disimpan.` : 'Visit berhasil disimpan dengan foto dan geotag.');
       onDone();
     } catch (e) { setError(e instanceof Error ? e.message : 'Visit gagal disimpan.'); }
     finally { setBusy(false); }
@@ -109,15 +126,23 @@ export default function VisitForm({ detail, onDone }: { detail: VisitDetail; onD
           <p className="text-right text-xs tabular-nums text-slate-400">{text.length.toLocaleString('id-ID')} / {VISIT_FIELD_MAX.toLocaleString('id-ID')}</p>
         </div>;
       })}
+      <VisitIssueSection
+        issues={issues}
+        editing={editingIssue}
+        onChange={setIssues}
+        onEdit={(d) => { setEditingIssue(d); setError(''); }}
+        onTakePhoto={() => setCameraKey('issue')}
+        disabled={busy}
+      />
     </fieldset>
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
     <p className="text-xs leading-5 text-slate-500">Foto berlaku selama 30 menit. Lokasi diperiksa kembali saat dikirim. Visit yang disimpan masuk riwayat dan tidak dapat diubah.</p>
     <div className="sticky bottom-0 z-10 -mx-4 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-2xl sm:border">
-      <div className="mb-2 flex items-center justify-between text-xs"><span className="font-semibold text-slate-600">{ready ? 'Siap dikirim' : `${steps - stepsDone} langkah lagi`}</span></div>
+      <div className="mb-2 flex items-center justify-between text-xs"><span className="font-semibold text-slate-600">{ready ? 'Siap dikirim' : `${steps - stepsDone} langkah lagi`}</span>{issues.length > 0 && <span className="font-semibold text-sky-700">+ {issues.length} issue</span>}</div>
       <Button type="button" onClick={submit} disabled={busy || !ready || !detail.store.hasCoordinates} className="min-h-12 w-full bg-indigo-600 hover:bg-indigo-700">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MapPin className="h-4 w-4" />}{busy ? 'Memvalidasi lokasi dan menyimpan…' : 'Validasi lokasi & kirim visit'}
       </Button>
     </div>
-    <CameraCapture open={cameraKey !== null} onClose={() => setCameraKey(null)} onCapture={capture} title="Foto toko" />
+    <CameraCapture open={cameraKey !== null} onClose={() => setCameraKey(null)} onCapture={capture} title={cameraKey === 'issue' ? 'Foto issue' : 'Foto toko'} />
   </div>;
 }

@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { AlertCircle, Camera, Loader2, MapPin, ExternalLink } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Pill } from '@/components/ops/store-visits/shared';
+import { VisitIssueList } from '@/components/ops/store-visits/VisitIssues';
 import { isTextVisit } from '@/lib/store-visit/fields';
 import { jakartaDateKey, jakartaTime } from '@/lib/day-bucket';
 import type { VisitResult } from '@/lib/store-visit/types';
@@ -55,13 +56,13 @@ export default function VisitResultSheet({ visitId, onClose }: { visitId: string
           <div role="alert" className="m-4 flex items-start gap-3 rounded-2xl border border-rose-200 bg-white p-4 text-rose-700">
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" /><p className="text-sm font-semibold">{current.error || 'Hasil visit tidak ditemukan.'}</p>
           </div>
-        ) : <ResultBody visit={visit} />}
+        ) : <ResultBody visit={visit} onIssueCompleted={(issueId) => setState((s) => (s?.visit ? { ...s, visit: { ...s.visit, issues: (s.visit.issues ?? []).map((i) => (i.id === issueId ? { ...i, status: 'completed', canComplete: false } : i)) } } : s))} />}
       </SheetContent>
     </Sheet>
   );
 }
 
-function ResultBody({ visit }: { visit: VisitResult }) {
+function ResultBody({ visit, onIssueCompleted }: { visit: VisitResult; onIssueCompleted: (id: number) => void }) {
   const written = isTextVisit(visit);
   const findings = visit.tasks.filter((t) => visit.answers[t.id]?.answer === 'tidak').length;
   return (
@@ -109,6 +110,12 @@ function ResultBody({ visit }: { visit: VisitResult }) {
             );
           })}
         </ul>
+      )}
+      {(visit.issues ?? []).length > 0 && (
+        <section className="space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wide text-sky-700">Issue dari visit ini ({visit.issues.length})</h4>
+          <VisitIssueList issues={visit.issues} onCompleted={onIssueCompleted} />
+        </section>
       )}
       {visit.notes && <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600"><span className="font-semibold text-slate-700">Catatan kunjungan: </span>{visit.notes}</p>}
 

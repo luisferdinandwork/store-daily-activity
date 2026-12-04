@@ -42,6 +42,10 @@ export interface Issue {
   solvedBy: string | null;
   solvedAt: string | null;
 
+  /** Raised by Ops during a Visit Toko — then `reporterName` is that Ops user. */
+  storeVisitId?:  string | null;
+  reporterName?:  string | null;
+
   /** Store visibility helpers returned by the employee issue API. */
   isOwner?:       boolean;
   /** Holds a Store Closing On Hold — the whole store can edit / send / solve it. */

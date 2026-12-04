@@ -22,6 +22,7 @@ import { STATUS_LABELS, type IssueStatus } from '@/lib/issues';
 import { StoreCombobox } from '@/components/shared/store-combobox';
 import { IssueAttachments } from '@/components/shared/IssueAttachments';
 import OpsPageHeader from '@/components/ops/layout/OpsPageHeader';
+import { VisitIssueChip } from '@/components/issues/VisitIssueChip';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -47,6 +48,8 @@ interface ItIssue {
   assignedToRoles: AssignedIssueRole[];
   routedToIt: boolean;
   isStoreClosingHold: boolean;
+  /** Raised by Ops during a Visit Toko. */
+  storeVisitId?: string | null;
   store: { id: string; storeNo: string; name: string; areaId: string | null; areaName: string | null };
   reporter: { id: string; name: string; nik: string };
 }
@@ -241,6 +244,7 @@ function IssueDrawer({ issue, onClose, onAction, updating, onDelete, deleting }:
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <StatusBadge status={issue.status} />
               {issue.isStoreClosingHold && <HoldTag />}
+              {issue.storeVisitId && <VisitIssueChip by={issue.reporter.name} />}
             </div>
           </div>
           <button
@@ -588,7 +592,7 @@ export default function ItIssuesPage() {
                     >
                       <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-slate-400">{refNo(i.id)}</td>
                       <td className="max-w-[340px] px-3 py-2.5">
-                        <p className="truncate font-medium text-slate-900">{i.title}</p>
+                        <p className="flex items-center gap-1.5 font-medium text-slate-900"><span className="truncate">{i.title}</span>{i.storeVisitId && <VisitIssueChip by={i.reporter.name} />}</p>
                         <p className="mt-0.5 truncate text-[11px] text-slate-500">{i.description}</p>
                         {i.isStoreClosingHold && <span className="mt-1 inline-block"><HoldTag /></span>}
                       </td>

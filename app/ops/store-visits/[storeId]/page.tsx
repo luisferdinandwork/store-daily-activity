@@ -2,9 +2,10 @@
 
 import { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Loader2, MapPinOff, CheckCircle2, AlertCircle, Eye } from 'lucide-react';
+import { ArrowLeft, Loader2, MapPinOff, CheckCircle2, AlertCircle, Eye, AlertTriangle } from 'lucide-react';
 import OpsPageHeader from '@/components/ops/layout/OpsPageHeader';
 import VisitForm from '@/components/ops/store-visits/VisitForm';
+import { VisitIssueList } from '@/components/ops/store-visits/VisitIssues';
 import { ProgressBar, VisitStatusPill, daysAgoLabel, shortDate, visitState } from '@/components/ops/store-visits/shared';
 import { VISIT_CATEGORY_LABELS, type VisitDetail } from '@/lib/store-visit/types';
 
@@ -29,6 +30,8 @@ export default function StoreVisitPage({ params }: { params: Promise<{ storeId: 
   const store = detail?.store;
   const policy = store?.policy;
   const state = store ? visitState(store) : 'unset';
+  // `?? []`: a tab still holding a response from before visit issues existed.
+  const openIssues = detail?.openIssues ?? [];
 
   return <div className="min-h-full bg-slate-50">
     <OpsPageHeader title={store?.name || 'Visit Toko'} scope="OPS · Visit Toko" subtitle={store?.storeNo || 'Laporan kunjungan'} className="[&_h1]:whitespace-normal [&_h1]:overflow-visible [&_h1]:text-clip max-md:[&_h1]:text-xl" />
@@ -51,6 +54,23 @@ export default function StoreVisitPage({ params }: { params: Promise<{ storeId: 
           </>}
           {!store.hasCoordinates && <p role="alert" className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800"><MapPinOff className="mt-0.5 h-4 w-4 shrink-0" />Koordinat toko belum diatur. Hubungi IT untuk mengatur lokasi toko sebelum melakukan visit.</p>}
         </section>
+
+        {openIssues.length > 0 && (
+          <section aria-label="Issue terbuka" className="space-y-3 rounded-2xl border border-sky-200 bg-white p-4 shadow-sm">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-sky-600" />
+              <div className="min-w-0">
+                <h2 className="font-bold text-slate-900">Issue terbuka dari visit sebelumnya ({openIssues.length})</h2>
+                <p className="text-xs leading-5 text-slate-500">Periksa di toko. Yang sudah beres bisa langsung ditutup di sini.</p>
+              </div>
+            </div>
+            <VisitIssueList
+              issues={openIssues}
+              showVisitDate
+              onCompleted={(issueId) => setDetail((d) => (d ? { ...d, openIssues: (d.openIssues ?? []).filter((i) => i.id !== issueId) } : d))}
+            />
+          </section>
+        )}
 
         {detail.canSubmit ? saved ? <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-800"><CheckCircle2 className="mb-2 h-7 w-7" /><p className="font-bold">Visit berhasil disimpan.</p><p className="mt-1 text-sm">Laporan, foto toko, dan geotag bisa dilihat di tab Report.</p><div className="mt-3 flex flex-wrap gap-2"><Link href="/ops/store-visits" className="inline-flex min-h-11 items-center rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white">Kembali ke daftar toko</Link><Link href="/ops/store-visits/report" className="inline-flex min-h-11 items-center rounded-xl border border-emerald-300 bg-white px-4 text-sm font-semibold text-emerald-800">Lihat di Report</Link></div></div>
           : <VisitForm key={storeId} detail={detail} onDone={() => { setSaved(true); void load(); }} />
