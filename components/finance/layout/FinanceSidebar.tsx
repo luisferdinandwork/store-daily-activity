@@ -38,7 +38,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
+import { signOutAndForgetDevice } from '@/lib/client/sign-out';
 import {
   AlertTriangle,
   ChevronDown,
@@ -369,7 +370,7 @@ export default function FinanceSidebar({ collapsed = false, userName = 'Finance'
             {collapsed ? (
               <NavTooltip label={`${displayName} · Logout`}>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-red-50 hover:text-red-600 transition-colors"
                 >
                   {initial}
@@ -392,7 +393,7 @@ export default function FinanceSidebar({ collapsed = false, userName = 'Finance'
                   </p>
                 </div>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                   title="Log out"
                 >

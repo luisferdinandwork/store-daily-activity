@@ -4,7 +4,8 @@
 // Single employee account screen — account info + profile picture + password.
 // (The old /employee/settings now redirects here.)
 
-import { useSession, signOut } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
+import { signOutAndForgetDevice } from '@/lib/client/sign-out';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -129,7 +130,7 @@ export default function EmployeeProfilePage() {
         <Button
           variant="outline"
           className="h-12 w-full gap-2 rounded-xl border-border text-sm font-semibold text-muted-foreground hover:border-destructive hover:text-destructive"
-          onClick={() => signOut({ callbackUrl: '/login' })}
+          onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
         >
           <LogOut className="h-4 w-4" />
           Sign Out

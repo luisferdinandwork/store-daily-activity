@@ -5,6 +5,7 @@ import { Inter } from 'next/font/google';
 import { SessionProvider } from '@/components/session-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { auth } from '@/lib/auth';
+import PushRegistrar from '@/components/push/PushRegistrar';
 
 const inter = Inter({ subsets: ['latin'] });
 
@@ -44,7 +45,11 @@ export default async function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className={inter.className} suppressHydrationWarning>
-        <SessionProvider session={session}>{children}</SessionProvider>
+        <SessionProvider session={session}>
+          {children}
+          {/* Web push: service worker + silent re-sync for signed-in users (lib/client/push.ts). */}
+          {session?.user && <PushRegistrar />}
+        </SessionProvider>
         <Toaster />
       </body>
     </html>

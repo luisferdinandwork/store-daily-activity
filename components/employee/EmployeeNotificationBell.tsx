@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { Bell, CheckCheck, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import PushToggle from '@/components/push/PushToggle';
 
 interface NotificationRow {
   id: number;
@@ -196,6 +197,7 @@ export default function EmployeeNotificationBell() {
           >
             View all
           </Link>
+          <PushToggle lang="id" />
         </div>
       )}
     </div>

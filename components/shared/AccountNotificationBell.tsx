@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, CheckCheck, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import PushToggle from '@/components/push/PushToggle';
 
 interface NotificationRow {
   id: number;
@@ -154,6 +155,7 @@ export default function AccountNotificationBell() {
               </ul>
             )}
           </div>
+          <PushToggle lang="en" />
         </div>
       )}
     </div>

@@ -1,15 +1,15 @@
 'use client';
 
 import PanelPageHeader from '@/components/shared/PanelPageHeader';
-import { correctorLabel } from '@/lib/setoran-correction';
 // app/finance/setoran/page.tsx
 //
 // Finance · Setoran Review (daily)
 //
 // Laid out like the Petty Cash Report sheet: one row per store that opened on
 // the chosen day — uang diterima, sisa kemarin, wajib disetor, disetor, sisa —
-// with its evidence photos and Finance's verification. Click a row for the
-// calculation, full-size photos and who did what.
+// with its evidence photos and Finance's verification. Click a row (or a photo)
+// for SetoranDetailModal: zoomable photos, the calculation and who did what,
+// ‹ › stepping through the stores in the sheet's order.
 //
 //   • "All Stores"    — a single flat sheet.
 //   • "By Store Code" — subtotal per store code, then the sheet grouped by code.
@@ -25,10 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
-  Camera,
   CheckCheck,
-  ChevronDown,
-  ChevronRight,
   CircleCheck,
   Download,
   FileSpreadsheet,
@@ -67,23 +64,19 @@ import {
   DayNavigator,
   GroupHeaderRow,
   KpiStrip,
-  PhotoLightbox,
   SetoranTabs,
   StatusBadge,
   ViewToggle,
   downloadXlsx,
-  type LightboxPhoto,
 } from '@/components/finance/setoran/shared';
+import { SetoranDetailModal, type SetoranLine } from '@/components/finance/setoran/SetoranDetailModal';
 
 type View = 'all' | 'code';
 
 /** Column count of the sheet — group headers and totals span it. */
 const COLS = 13;
 
-interface Line {
-  row: SetoranStoreRow;
-  status: ReviewStatus;
-}
+type Line = SetoranLine;
 
 /** Only rows whose photo evidence is complete can be ticked for bulk verify. */
 const isSelectable = (r: SetoranStoreRow) => r.canVerify && missingEvidence(r).length === 0;
@@ -128,12 +121,12 @@ function EvidenceThumbs({
   onOpen,
 }: {
   row: SetoranStoreRow;
-  onOpen: (photos: LightboxPhoto[], index: number) => void;
+  /** Opens the detail modal on this photo. */
+  onOpen: (photoKey: string) => void;
 }) {
   const slots = evidenceSlots(row);
   if (slots.length === 0) return <span className="text-slate-300">–</span>;
 
-  const present = slots.filter((s): s is typeof s & { url: string } => Boolean(s.url));
   const missing = row.status === 'completed';
 
   return (
@@ -146,7 +139,7 @@ function EvidenceThumbs({
             title={`Lihat ${s.label}`}
             onClick={(e) => {
               e.stopPropagation();
-              onOpen(present, present.findIndex((p) => p.key === s.key));
+              onOpen(s.key);
             }}
             className="h-7 w-7 shrink-0 overflow-hidden rounded border border-slate-300 bg-slate-100 transition hover:border-emerald-500"
           >
@@ -202,214 +195,25 @@ function VerifyCell({
   return <span className="text-slate-300">–</span>;
 }
 
-// ─── Detail panel ────────────────────────────────────────────────────────────
-
-function CalcLine({
-  op,
-  label,
-  value,
-  tone,
-  strong,
-}: {
-  op?: string;
-  label: string;
-  value: number | null;
-  tone?: 'teal' | 'amber';
-  strong?: boolean;
-}) {
-  return (
-    <div className={cn('flex items-baseline gap-2 py-1', strong && 'border-t border-slate-300 pt-1.5')}>
-      <span className="w-3 text-center text-xs text-slate-400">{op}</span>
-      <span className={cn('flex-1 text-xs text-slate-600', strong && 'font-semibold text-slate-800')}>{label}</span>
-      <span
-        className={cn(
-          'text-[13px] tabular-nums',
-          strong && 'font-bold',
-          tone === 'teal' && 'text-teal-700',
-          tone === 'amber' && 'text-amber-700',
-        )}
-      >
-        {value == null ? '–' : rp(value)}
-      </span>
-    </div>
-  );
-}
-
-function TrailLine({ label, who, at }: { label: string; who: string | null; at: string | null }) {
-  return (
-    <div className="flex justify-between gap-3 py-1 text-xs">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="text-right text-slate-800">
-        {who ? (
-          <>
-            <span className="font-medium">{who}</span>
-            {at && <span className="text-slate-500"> · {fmtDateTime(at)}</span>}
-          </>
-        ) : (
-          <span className="text-slate-300">–</span>
-        )}
-      </dd>
-    </div>
-  );
-}
-
-function DetailPanel({
-  line,
-  verifying,
-  onVerify,
-  onOpen,
-}: {
-  line: Line;
-  verifying: boolean;
-  onVerify: () => void;
-  onOpen: (photos: LightboxPhoto[], index: number) => void;
-}) {
-  const { row, status } = line;
-  const slots = evidenceSlots(row);
-  const present = slots.filter((s): s is typeof s & { url: string } => Boolean(s.url));
-  const gaps = missingEvidence(row);
-
-  const unpaidTone = status === 'kurang' ? 'amber' : row.unpaid ? 'teal' : undefined;
-  const unpaidHint =
-    row.status !== 'completed' || !row.unpaid
-      ? null
-      : status === 'kurang'
-        ? `Melebihi batas pembulatan Rp ${SETORAN_SHORT_THRESHOLD.toLocaleString('id-ID')} — perlu ditindaklanjuti.`
-        : 'Pembulatan normal — dibawa ke setoran besok.';
-
-  return (
-    <div className="grid gap-px bg-slate-300 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)]">
-      {/* Calculation */}
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Perhitungan</h3>
-        <CalcLine label="Uang diterima" value={row.received} />
-        <CalcLine op="+" label="Sisa kemarin" value={row.carryIn || null} tone="teal" />
-        <CalcLine op="=" label="Wajib disetor" value={row.required} strong />
-        <CalcLine op="−" label="Disetor" value={row.stored} />
-        <CalcLine op="=" label="Sisa (dibawa besok)" value={row.status === 'completed' ? row.unpaid : null} tone={unpaidTone} strong />
-        {unpaidHint && (
-          <p className={cn('mt-2 text-[11px]', status === 'kurang' ? 'text-amber-700' : 'text-teal-700')}>
-            {unpaidHint}
-          </p>
-        )}
-        {row.isNoSetoran && <p className="mt-2 text-[11px] text-slate-500">Toko melaporkan tidak ada setoran hari ini.</p>}
-      </section>
-
-      {/* Evidence */}
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Bukti foto</h3>
-        {slots.length === 0 && row.status !== 'completed' ? (
-          <p className="text-xs text-slate-500">Belum ada foto yang diupload.</p>
-        ) : (
-          <div className="flex flex-wrap gap-3">
-            {slots.map((s) => (
-              <figure key={s.key} className="w-28">
-                {s.url ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpen(present, present.findIndex((p) => p.key === s.key))}
-                    className="group relative block h-28 w-28 overflow-hidden rounded-md border border-slate-300 bg-slate-100 hover:border-emerald-500"
-                  >
-                    <PhotoImg src={s.url} alt={s.label} />
-                  </button>
-                ) : (
-                  <div className="flex h-28 w-28 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-amber-400 bg-amber-50 text-amber-700">
-                    <Camera className="h-5 w-5" />
-                    <span className="text-[11px] font-semibold">Belum ada</span>
-                  </div>
-                )}
-                <figcaption className="mt-1 text-[11px] leading-tight text-slate-600">{s.label}</figcaption>
-              </figure>
-            ))}
-          </div>
-        )}
-        {gaps.length > 0 && (
-          <p className="mt-3 flex items-start gap-1.5 text-[11px] text-amber-700">
-            <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-            Bukti belum lengkap: {gaps.join(', ')}.
-          </p>
-        )}
-      </section>
-
-      {/* Trail */}
-      <section className="bg-white p-4">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Riwayat</h3>
-        <dl className="divide-y divide-slate-100">
-          <div className="flex justify-between gap-3 py-1 text-xs">
-            <dt className="text-slate-500">Jadwal buka</dt>
-            <dd className="text-right font-medium text-slate-800">
-              {row.scheduledStaff.length > 0 ? row.scheduledStaff.map((s) => s.name).join(', ') : <span className="font-normal text-slate-300">–</span>}
-            </dd>
-          </div>
-          <TrailLine label="Uang diterima" who={row.receivedBy} at={row.receivedAt} />
-          <TrailLine label="Disetor" who={row.storedBy} at={row.storedAt} />
-          <TrailLine label="Disubmit" who={row.submittedBy} at={row.submittedAt} />
-          <TrailLine label="Diverifikasi" who={row.verifiedAt ? row.verifiedBy ?? 'Finance' : null} at={row.verifiedAt} />
-          {row.correction && (
-            <TrailLine
-              label={`${row.correction.kind === 'create' ? 'Ditambahkan' : 'Dikoreksi'} ${correctorLabel(row.correction.byRole)}`}
-              who={row.correction.by}
-              at={row.correction.at}
-            />
-          )}
-        </dl>
-
-        {row.correction && (
-          <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            <span className="font-semibold">
-              {row.correction.kind === 'create'
-                ? `Setoran diisi ${correctorLabel(row.correction.byRole)} (tanpa foto bukti): `
-                : 'Nominal dikoreksi: '}
-            </span>
-            {row.correction.reason}
-          </div>
-        )}
-
-        {row.notes && (
-          <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <span className="font-semibold text-slate-800">Catatan: </span>
-            {row.notes}
-          </div>
-        )}
-
-        {row.canVerify && (
-          <button
-            type="button"
-            onClick={onVerify}
-            disabled={verifying}
-            className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-          >
-            {verifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CircleCheck className="h-3.5 w-3.5" />}
-            Verifikasi setoran ini
-          </button>
-        )}
-      </section>
-    </div>
-  );
-}
-
 // ─── Sheet rows ──────────────────────────────────────────────────────────────
 
 function StoreLine({
   line,
   index,
-  expanded,
   selected,
   verifying,
-  onToggle,
   onSelect,
   onVerify,
   onOpen,
 }: {
   line: Line;
   index: number;
-  expanded: boolean;
   selected: boolean;
   verifying: boolean;
-  onToggle: () => void;
   onSelect: () => void;
   onVerify: () => void;
-  onOpen: (photos: LightboxPhoto[], index: number) => void;
+  /** Opens the detail modal, optionally on one evidence photo. */
+  onOpen: (photoKey?: string) => void;
 }) {
   const { row, status } = line;
   const selectable = isSelectable(row);
@@ -420,69 +224,55 @@ function StoreLine({
     : 'bg-white hover:bg-emerald-50/40';
 
   return (
-    <>
-      <tr onClick={onToggle} className={cn('cursor-pointer text-[13px]', tint)}>
-        <td className={cn(TD, 'w-9 text-center')} onClick={(e) => e.stopPropagation()}>
-          {row.canVerify && (
-            <input
-              type="checkbox"
-              checked={selected}
-              disabled={!selectable}
-              onChange={onSelect}
-              title={selectable ? 'Pilih untuk verifikasi massal' : 'Bukti foto belum lengkap — verifikasi manual'}
-              aria-label={`Pilih ${row.storeName}`}
-              className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600 disabled:opacity-40"
-            />
-          )}
-        </td>
-        <td className={cn(ROW_HEAD, 'w-11')}>{index}</td>
-        <td className={cn(TD, 'w-24 whitespace-nowrap font-mono text-xs font-semibold text-slate-600')}>{row.storeNo}</td>
-        <td className={cn(TD, 'min-w-48')}>
-          <p className="font-medium text-slate-900">{row.storeName}</p>
-          <p className="text-[11px] text-slate-500">
-            {row.areaName}
-            {row.scheduledStaff.length > 0 && ` · ${row.scheduledStaff.map((s) => s.name).join(', ')}`}
-          </p>
-        </td>
-        <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.received} /></td>
-        <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.carryIn} tone="teal" /></td>
-        <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.required} /></td>
-        <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.stored} tone="bold" /></td>
-        <td className={cn(TD, 'w-[104px] text-right')}>
-          <Amount
-            value={row.status === 'completed' ? row.unpaid : null}
-            tone={status === 'kurang' ? 'amber' : 'teal'}
+    <tr onClick={() => onOpen()} className={cn('cursor-pointer text-[13px]', tint)}>
+      <td className={cn(TD, 'w-9 text-center')} onClick={(e) => e.stopPropagation()}>
+        {row.canVerify && (
+          <input
+            type="checkbox"
+            checked={selected}
+            disabled={!selectable}
+            onChange={onSelect}
+            title={selectable ? 'Pilih untuk verifikasi massal' : 'Bukti foto belum lengkap — verifikasi manual'}
+            aria-label={`Pilih ${row.storeName}`}
+            className="h-3.5 w-3.5 rounded border-slate-300 accent-emerald-600 disabled:opacity-40"
           />
-        </td>
-        <td className={cn(TD, 'w-28')}><StatusBadge status={status} /></td>
-        <td className={cn(TD, 'w-20')}><EvidenceThumbs row={row} onOpen={onOpen} /></td>
-        <td className={cn(TD, 'w-32 whitespace-nowrap')}>
-          <VerifyCell row={row} verifying={verifying} onVerify={onVerify} />
-        </td>
-        <td className={cn(TD, 'w-9 text-center text-slate-400')}>
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Tutup detail' : 'Buka detail'}
-            onClick={(e) => { e.stopPropagation(); onToggle(); }}
-            className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-slate-100 hover:text-slate-700"
-          >
-            {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-          </button>
-        </td>
-      </tr>
-
-      {expanded && (
-        <tr>
-          <td colSpan={COLS} className="border-b border-slate-300 bg-slate-100 p-0">
-            {/* The sheet scrolls sideways — pin the panel to the visible width so it never hides off-screen. */}
-            <div className="sticky left-0 w-[100cqw]">
-              <DetailPanel line={line} verifying={verifying} onVerify={onVerify} onOpen={onOpen} />
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
+        )}
+      </td>
+      <td className={cn(ROW_HEAD, 'w-11')}>{index}</td>
+      <td className={cn(TD, 'w-24 whitespace-nowrap font-mono text-xs font-semibold text-slate-600')}>{row.storeNo}</td>
+      <td className={cn(TD, 'min-w-48')}>
+        <p className="font-medium text-slate-900">{row.storeName}</p>
+        <p className="text-[11px] text-slate-500">
+          {row.areaName}
+          {row.scheduledStaff.length > 0 && ` · ${row.scheduledStaff.map((s) => s.name).join(', ')}`}
+        </p>
+      </td>
+      <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.received} /></td>
+      <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.carryIn} tone="teal" /></td>
+      <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.required} /></td>
+      <td className={cn(TD, 'w-[104px] text-right')}><Amount value={row.stored} tone="bold" /></td>
+      <td className={cn(TD, 'w-[104px] text-right')}>
+        <Amount
+          value={row.status === 'completed' ? row.unpaid : null}
+          tone={status === 'kurang' ? 'amber' : 'teal'}
+        />
+      </td>
+      <td className={cn(TD, 'w-28')}><StatusBadge status={status} /></td>
+      <td className={cn(TD, 'w-20')}><EvidenceThumbs row={row} onOpen={onOpen} /></td>
+      <td className={cn(TD, 'w-32 whitespace-nowrap')}>
+        <VerifyCell row={row} verifying={verifying} onVerify={onVerify} />
+      </td>
+      <td className={cn(TD, 'w-20 text-center')}>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onOpen(); }}
+          aria-label={`Buka detail ${row.storeName}`}
+          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
+        >
+          Detail
+        </button>
+      </td>
+    </tr>
   );
 }
 
@@ -595,11 +385,11 @@ export default function FinanceSetoranPage() {
   const [statusFilter, setStatusFilter] = useState<ReviewStatus | ''>('');
   const [onlyUnverified, setOnlyUnverified] = useState(false);
 
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState(false);
   const [verifying, setVerifying] = useState<Set<number>>(new Set());
-  const [lightbox, setLightbox] = useState<{ title: string; photos: LightboxPhoto[]; index: number } | null>(null);
+  /** The open detail: the store (survives a reload) + the photo it was opened on. */
+  const [opened, setOpened] = useState<{ storeId: number; photo?: string } | null>(null);
 
   const [downloading, setDownloading] = useState(false);
 
@@ -633,7 +423,7 @@ export default function FinanceSetoranPage() {
 
   function changeDate(next: string) {
     setDate(next);
-    setExpanded(new Set());
+    setOpened(null);
     setSelected(new Set());
     setConfirmBulk(false);
   }
@@ -689,13 +479,6 @@ export default function FinanceSetoranPage() {
   const filtered = Boolean(code || search || statusFilter || onlyUnverified);
 
   // ── Actions ──
-
-  const toggleExpanded = (id: number) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
 
   const toggleSelected = (taskId: number) => {
     setConfirmBulk(false);
@@ -770,33 +553,43 @@ export default function FinanceSetoranPage() {
     }
   }
 
-  const openPhotos = (row: SetoranStoreRow) => (photos: LightboxPhoto[], index: number) =>
-    setLightbox({ title: `${row.storeNo} · ${row.storeName}`, photos, index });
+  // ‹ › in the modal follow the sheet as drawn: flat, or grouped by store code.
+  const ordered = useMemo(
+    () => (view === 'all' ? visible : visibleGroups.flatMap((g) => g.rows.map((r) => lineByStore.get(r.storeId)!))),
+    [view, visible, visibleGroups, lineByStore],
+  );
+  const openIndex = opened ? ordered.findIndex((l) => l.row.storeId === opened.storeId) : -1;
+  const openLine = openIndex >= 0 ? ordered[openIndex] : null;
 
   const renderLine = (l: Line, index: number) => (
     <StoreLine
       key={l.row.storeId}
       line={l}
       index={index}
-      expanded={expanded.has(l.row.storeId)}
       selected={l.row.taskId != null && selected.has(l.row.taskId)}
       verifying={l.row.taskId != null && verifying.has(l.row.taskId)}
-      onToggle={() => toggleExpanded(l.row.storeId)}
       onSelect={() => l.row.taskId != null && toggleSelected(l.row.taskId)}
       onVerify={() => void verifyOne(l.row)}
-      onOpen={openPhotos(l.row)}
+      onOpen={(photo) => setOpened({ storeId: l.row.storeId, photo })}
     />
   );
 
   return (
     <div className="min-h-full bg-slate-50">
-      {lightbox && (
-        <PhotoLightbox
-          title={lightbox.title}
-          photos={lightbox.photos}
-          index={lightbox.index}
-          onIndex={(i) => setLightbox((lb) => (lb ? { ...lb, index: i } : lb))}
-          onClose={() => setLightbox(null)}
+      {openLine && (
+        <SetoranDetailModal
+          line={openLine}
+          date={date}
+          initialPhoto={opened?.photo}
+          position={openIndex + 1}
+          total={ordered.length}
+          verifying={openLine.row.taskId != null && verifying.has(openLine.row.taskId)}
+          onVerify={() => void verifyOne(openLine.row)}
+          onNavigate={(d) => {
+            const next = ordered[openIndex + d];
+            if (next) setOpened({ storeId: next.row.storeId });
+          }}
+          onClose={() => setOpened(null)}
         />
       )}
 

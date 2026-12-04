@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import ItSidebar from '@/components/it/layout/ItSidebar';
 import PanelShell from '@/components/shared/PanelShell';
 import HeaderProfileButton from '@/components/shared/HeaderProfileButton';
+import AccountNotificationBell from '@/components/shared/AccountNotificationBell';
 import RoleSwitchBanner from '@/components/shared/RoleSwitchBanner';
 
 export default function ItShell({ children }: { children: ReactNode }) {
@@ -24,7 +25,7 @@ export default function ItShell({ children }: { children: ReactNode }) {
       tone="cyan"
       sidebar={(collapsed) => <ItSidebar collapsed={collapsed} userName={session?.user?.name ?? 'IT'} />}
       banners={<RoleSwitchBanner />}
-      right={<HeaderProfileButton />}
+      right={<><AccountNotificationBell /><HeaderProfileButton /></>}
     >
       {children}
     </PanelShell>

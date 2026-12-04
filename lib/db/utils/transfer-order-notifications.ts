@@ -37,6 +37,8 @@ import { itemTransferOrders, notifications, schedules, stores, users } from '@/l
 import { jakartaDayRange, jakartaTodayKey } from '@/lib/day-bucket';
 import { droppingOpenWhere, returnOpenWhere } from '@/lib/db/utils/item-transfers';
 import { isFeatureEnabled } from '@/lib/db/utils/feature-switches';
+import { NOTIFICATION_PUSH_COLUMNS } from '@/lib/db/utils/notifications';
+import { pushNotifications } from '@/lib/db/utils/push';
 
 export const TRANSFER_NOTIFY_MAX_AGE_MS = 3 * 86_400_000;
 
@@ -236,7 +238,7 @@ export async function notifyStoresOfOpenTransfers(
 
       const notice = buildTransferNotice(leg, claimed);
       try {
-        await db.insert(notifications).values(recipients.map((userId) => ({
+        const inserted = await db.insert(notifications).values(recipients.map((userId) => ({
           userId,
           type: notice.type,
           title: notice.title,
@@ -247,7 +249,8 @@ export async function notifyStoresOfOpenTransfers(
           // Explicit: defaultNow() would read back 7h ahead (see the note in
           // lib/db/utils/notifications.ts), pinning "just now" for 7 hours.
           createdAt: now,
-        })));
+        }))).returning(NOTIFICATION_PUSH_COLUMNS);
+        pushNotifications(inserted);
       } catch (err) {
         await release(leg, claimed.map((i) => i.id)).catch(() => {});
         throw err;

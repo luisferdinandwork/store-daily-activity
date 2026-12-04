@@ -4,17 +4,22 @@ import { ChevronLeft, ChevronRight, ImageOff, Loader2 } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ZoomableImage } from '@/components/shared/ZoomableImage';
 import { CopyButton } from '@/components/finance/petty-cash/shared';
-import { fmtSalesReturnWhen, fmtTransactionDate, salesReturnPhotos, type SalesReturnRow } from '@/lib/sales-returns';
+import { SalesReturnReviewPanel } from '@/components/sales-returns/SalesReturnReviewPanel';
+import { fmtSalesReturnWhen, fmtTransactionDate, salesReturnPhotos, type SalesReturnReviewState, type SalesReturnRow } from '@/lib/sales-returns';
 
-export function SalesReturnDetailModal({ row, position, total, busy, error, onNavigate, onClose }: {
+export function SalesReturnDetailModal({ row, position, total, detached = false, busy, error, onNavigate, onClose, onReviewed }: {
   row: SalesReturnRow;
   /** One-based position in the complete filtered/sorted result, including other pages. */
   position: number;
   total: number;
+  /** The open return is no longer in the filtered list (e.g. just decided while filtering by state). */
+  detached?: boolean;
   busy: boolean;
   error: string | null;
   onNavigate: (direction: -1 | 1) => void;
   onClose: () => void;
+  /** Finance: draws the decision panel (Verifikasi · Perlu Perbaikan · Tolak). */
+  onReviewed?: (id: number, review: SalesReturnReviewState | null) => void;
 }) {
   const legacy = !row.newReceiptNumber;
   const photos = legacy ? salesReturnPhotos(row) : [
@@ -43,7 +48,7 @@ export function SalesReturnDetailModal({ row, position, total, busy, error, onNa
             <button type="button" onClick={() => onNavigate(-1)} disabled={busy || position <= 1}
               aria-label="Retur sebelumnya" className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
             <span aria-live="polite" className="flex min-w-20 items-center justify-center gap-1 text-xs font-semibold tabular-nums text-slate-600">
-              {busy && <Loader2 className="h-3 w-3 animate-spin" />}{position} / {total}
+              {busy && <Loader2 className="h-3 w-3 animate-spin" />}{detached ? '–' : position} / {total}
             </span>
             <button type="button" onClick={() => onNavigate(1)} disabled={busy || position >= total}
               aria-label="Retur berikutnya" className="flex h-9 w-9 items-center justify-center rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
@@ -68,6 +73,7 @@ export function SalesReturnDetailModal({ row, position, total, busy, error, onNa
               </dd>
             </div>)}
           </dl>
+          {onReviewed && <SalesReturnReviewPanel key={`${row.id}-${row.financeStatus}`} row={row} onReviewed={onReviewed} />}
           {legacy && <p className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
             Data arsip: jenis nomor dan foto struk lama/baru belum dicatat saat pengajuan ini dibuat.
           </p>}
@@ -82,6 +88,7 @@ export function SalesReturnDetailModal({ row, position, total, busy, error, onNa
         </div>
         <footer className="border-t border-slate-200 bg-white px-4 py-2 text-[11px] text-slate-500">
           ← / → untuk retur sebelumnya / berikutnya sesuai filter dan urutan. Gulir pada foto untuk zoom; tarik untuk menggeser.
+          {onReviewed && ' Retur selesai setelah Finance memverifikasi.'}
         </footer>
       </DialogContent>
     </Dialog>

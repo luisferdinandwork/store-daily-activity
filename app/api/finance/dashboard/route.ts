@@ -4,6 +4,7 @@
 //   pendingPettyCash     — petty_cash_transactions not yet approved (approvedAt IS NULL)
 //   pendingDailyReports  — daily_reports with status = 'submitted' (awaiting Finance verification)
 //   openIssues           — issues routed to the Finance role that are not yet resolved
+//   pendingSalesReturns  — sales returns waiting on Finance's verification (any period)
 //
 // Access: finance role only (checked via resolveFinanceScope).
 
@@ -20,11 +21,13 @@ import {
 import { pettyCashTransactions } from '@/lib/db/schema';
 import { userRoles } from '@/lib/db/schema/lookups';
 import { getHiddenStores, notHiddenStore } from '@/lib/db/utils/it-only-stores';
+import { countSalesReturnsAwaitingFinance } from '@/lib/db/utils/sales-returns';
 
 export type FinanceDashboardData = {
   pendingPettyCash: number;
   pendingDailyReports: number;
   openIssues: number;
+  pendingSalesReturns: number;
 };
 
 export type FinanceDashboardResponse =
@@ -94,6 +97,7 @@ export async function GET(): Promise<NextResponse<FinanceDashboardResponse>> {
       pendingPettyCash:    pettyCashRow?.count ?? 0,
       pendingDailyReports: reportsRow?.count   ?? 0,
       openIssues:          openIssueCount,
+      pendingSalesReturns: await countSalesReturnsAwaitingFinance(),
     },
   });
 }

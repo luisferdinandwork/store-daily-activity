@@ -2,7 +2,9 @@
 //
 // Sales Return, staff app.
 //
-// GET  — the home store's latest returns (newest first), the employee's own marked.
+// GET  — the home store's latest returns (newest first) + every one Finance sent
+//        back to fix, each with Finance's state; the employee's own marked.
+//        (Fixing one: PATCH ./[id]/route.ts.)
 // POST — `newReceiptNumber`, optional `oldReceiptNumber`, `transactionDate`
 //        (YYYY-MM-DD the return was done — required), and exactly one each of
 //        `oldReceiptPhoto` and `newReceiptPhoto` in multipart/form-data; answers
@@ -20,27 +22,14 @@ import { stores } from '@/lib/db/schema';
 import { guardApi } from '@/lib/auth/guards';
 import { createSalesReturn, listStoreSalesReturns } from '@/lib/db/utils/sales-returns';
 import { assertStoreOperational } from '@/lib/db/utils/store-status';
-import { deleteFromStorage, uploadToStorage } from '@/lib/storage';
-import { sniffImageOf } from '@/lib/upload-validation';
+import { checkReceiptPhotos, removeReceiptPhotos, uploadReceiptPhotos, type ReceiptKind } from '@/lib/sales-return-photos';
 import {
   validateSalesReturnPhotos,
   validateSalesReturnReceipts,
   validateTransactionDate,
 } from '@/lib/sales-returns';
-import { todayJakarta } from '@/lib/finance/dates';
-
-// JPEG / PNG / WebP only: Ops and Finance view these in desktop browsers, which
-// can't show HEIC. (The staff app re-encodes whatever the phone can decode to JPEG.)
-const ALLOWED_EXTS = ['jpg', 'png', 'webp'] as const;
 
 const fail = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
-
-const slug = (v: string) =>
-  v
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
 
 export async function GET() {
   const guard = await guardApi(['employee', 'it']);
@@ -88,15 +77,9 @@ export async function POST(req: NextRequest) {
   if (!photoCheck.ok) return fail(photoCheck.error, photoCheck.status);
   const { files } = photoCheck;
 
-  // Validate every file before uploading any, so a bad second photo can't leave
-  // the first orphaned in the bucket. Extension + Content-Type come from the bytes.
-  const photos: { buffer: Buffer; ext: string; mime: string }[] = [];
-  for (const file of files) {
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const sniffed = sniffImageOf(buffer, ALLOWED_EXTS);
-    if (!sniffed) return fail('Format foto tidak didukung. Gunakan JPG, PNG, atau WebP.', 415);
-    photos.push({ buffer, ext: sniffed.ext, mime: sniffed.mime });
-  }
+  // Every file is checked before any is uploaded (lib/sales-return-photos.ts).
+  const checked = await checkReceiptPhotos([{ kind: 'old', file: files[0] }, { kind: 'new', file: files[1] }]);
+  if (!checked.ok) return fail(checked.error, checked.status);
 
   const [store] = await db
     .select({ storeNo: stores.storeNo })
@@ -105,39 +88,23 @@ export async function POST(req: NextRequest) {
     .limit(1);
   if (!store) return fail('Toko tidak ditemukan.', 404);
 
-  const folder = `sales-return/${slug(store.storeNo)}/${todayJakarta()}`;
-  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-  // Indexed, so the photos keep their order and a failed upload still leaves the
-  // ones that made it known (to be removed again below).
-  const uploaded: (string | undefined)[] = [];
+  let uploaded: Partial<Record<ReceiptKind, string>> = {};
   let saved: { id: number; createdAt: string };
   try {
-    const uploads = await Promise.allSettled(
-      photos.map(async ({ buffer, ext, mime }, i) => {
-        uploaded[i] = await uploadToStorage(
-          buffer,
-          `${folder}/${slug(receipt.newReceiptNumber)}_${stamp}_${i === 0 ? 'lama' : 'baru'}.${ext}`,
-          mime,
-        );
-      }),
-    );
-    // Include late successes in cleanup if the other upload failed.
-    if (uploads.some((result) => result.status === 'rejected')) throw new Error('Receipt upload failed');
+    uploaded = await uploadReceiptPhotos(store.storeNo, receipt.newReceiptNumber, checked.photos);
     saved = await createSalesReturn({
       storeId: homeStoreId,
       userId,
       oldReceiptNumber: receipt.oldReceiptNumber,
       newReceiptNumber: receipt.newReceiptNumber,
-      oldReceiptImageUrl: uploaded[0]!,
-      newReceiptImageUrl: uploaded[1]!,
+      oldReceiptImageUrl: uploaded.old!,
+      newReceiptImageUrl: uploaded.new!,
       transactionDate: transactionDate.value,
     });
   } catch (err) {
     console.error('[POST /api/employee/sales-returns]', err);
     // Best effort: don't leave photos behind for a row that was never written.
-    const orphans = uploaded.filter((u): u is string => Boolean(u));
-    if (orphans.length) await deleteFromStorage(orphans).catch(() => {});
+    await removeReceiptPhotos(Object.values(uploaded));
     return fail('Gagal menyimpan retur. Coba lagi.', 500);
   }
 

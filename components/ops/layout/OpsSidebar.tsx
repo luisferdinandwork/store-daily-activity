@@ -4,7 +4,8 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
+import { useSession } from 'next-auth/react';
+import { signOutAndForgetDevice } from '@/lib/client/sign-out';
 import {
   AlertTriangle,
   BarChart3,
@@ -483,7 +484,7 @@ export default function OpsSidebar({ storeName = 'Ops', collapsed = false, drawe
             {collapsed ? (
               <NavTooltip label={`${session?.user?.name ?? 'Ops'} · Logout`}>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
                 >
                   {session?.user?.name?.charAt(0).toUpperCase() ?? 'O'}
@@ -506,7 +507,7 @@ export default function OpsSidebar({ storeName = 'Ops', collapsed = false, drawe
                   </p>
                 </div>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                   title="Log out"
                 >

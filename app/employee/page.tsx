@@ -38,6 +38,7 @@ import { Chip, ListGroup, NavRow, SectionLabel, SkeletonBlocks } from "@/compone
 import { EmployeeTargetGauge } from "@/components/employee/EmployeeTargetGauge";
 import { StoreContributionPie } from "@/components/employee/StoreContributionPie";
 import ImpactFixBar from "@/components/employee/ImpactFixBar";
+import PushPromptCard from "@/components/push/PushPromptCard";
 import WeekScheduleCard from "@/components/employee/WeekScheduleCard";
 import { useTransferPending } from "@/lib/client/use-transfer-pending";
 import { primeLocation } from "@/lib/client/location";
@@ -580,6 +581,9 @@ export default function EmployeeDashboard() {
               </p>
             </div>
           )}
+
+          {/* Web push nudge — only while this phone could get notifications but doesn't. */}
+          <PushPromptCard />
         </div>
       </div>      
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarDays, Camera, ChevronRight, ImageOff, Images, ReceiptText, Send, X } from 'lucide-react';
+import { CalendarDays, Camera, ChevronRight, ImageOff, Images, ReceiptText, RotateCcw, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { cn } from '@/lib/utils';
@@ -10,11 +10,22 @@ import {
   PageBody, Section, SkeletonBlocks, inputClass,
 } from '@/components/employee/ui';
 import DocumentScanner from '@/components/shared/DocumentScanner';
+import { SalesReturnFixSheet } from '@/components/employee/SalesReturnFixSheet';
 import { ImageLightbox, type LightboxImage } from '@/components/shared/ImageLightbox';
 import {
-  RECEIPT_NUMBER_MAX, TRANSACTION_DATE_MAX_DAYS_BACK, fmtSalesReturnWhen, fmtTransactionDate, salesReturnPhotos,
-  validateReceiptNumber, validateSalesReturnReceipts, validateTransactionDate, type EmployeeSalesReturn,
+  RECEIPT_NUMBER_MAX, SALES_RETURN_STATUS_LABEL, TRANSACTION_DATE_MAX_DAYS_BACK, fmtSalesReturnWhen, fmtTransactionDate,
+  salesReturnPhotos, validateReceiptNumber, validateSalesReturnReceipts, validateTransactionDate,
+  type EmployeeSalesReturn, type SalesReturnStatus,
 } from '@/lib/sales-returns';
+import type { ChipTone } from '@/components/employee/ui';
+
+/** The staff app's own chip tones for Finance's state (action needed = warning). */
+const STATUS_CHIP: Record<SalesReturnStatus, ChipTone> = {
+  pending: 'info',
+  needs_fix: 'warning',
+  verified: 'success',
+  rejected: 'danger',
+};
 import { shiftDate, todayJakarta } from '@/lib/finance/dates';
 
 type ReceiptKind = 'old' | 'new';
@@ -37,8 +48,9 @@ function StoredThumb({ url }: { url: string | undefined }) {
 }
 
 function ReturnRow({ item, onOpen }: { item: EmployeeSalesReturn; onOpen: () => void }) {
+  const note = item.financeStatus === 'needs_fix' || item.financeStatus === 'rejected' ? item.financeComment : null;
   return (
-    <button type="button" onClick={onOpen} disabled={item.imageUrls.length === 0}
+    <button type="button" onClick={onOpen} disabled={item.imageUrls.length === 0 && !item.canFix}
       className="flex w-full items-center gap-3 bg-card px-3.5 py-3 text-left transition active:bg-secondary disabled:active:bg-card">
       <StoredThumb url={item.newReceiptImageUrl ?? item.imageUrls[0]} />
       <span className="min-w-0 flex-1">
@@ -51,6 +63,15 @@ function ReturnRow({ item, onOpen }: { item: EmployeeSalesReturn; onOpen: () => 
         <span className="mt-0.5 block truncate text-xs text-muted-foreground">
           {item.mine ? 'Kamu' : item.uploadedByName} · dikirim {fmtSalesReturnWhen(item.createdAt)}
         </span>
+        <span className="mt-1 flex flex-wrap items-center gap-1">
+          <Chip tone={STATUS_CHIP[item.financeStatus]}>{SALES_RETURN_STATUS_LABEL[item.financeStatus]}</Chip>
+          {item.canFix && <Chip tone="primary" icon={RotateCcw}>Perbaiki</Chip>}
+        </span>
+        {note && (
+          <span className={cn('mt-1 block line-clamp-2 text-xs', item.financeStatus === 'rejected' ? 'text-red-600' : 'text-amber-700')}>
+            Finance: {note}
+          </span>
+        )}
       </span>
       {item.imageUrls.length > 1 && <Chip icon={Images}>{item.imageUrls.length}</Chip>}
       <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/60" />
@@ -70,6 +91,7 @@ export default function SalesReturnsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number; title: string } | null>(null);
+  const [fixing, setFixing] = useState<EmployeeSalesReturn | null>(null);
   const photoUrls = useRef<string[]>([]);
 
   useEffect(() => { photoUrls.current = Object.values(photos).map((p) => p.url); }, [photos]);
@@ -88,6 +110,7 @@ export default function SalesReturnsPage() {
   }, []);
   useEffect(() => { void loadList(); }, [loadList]);
 
+  const toFix = list.filter((r) => r.canFix);
   const check = validateSalesReturnReceipts(receipts.old, receipts.new);
   const duplicate = check.ok ? list.find((r) => r.newReceiptNumber === check.newReceiptNumber) : undefined;
   const today = todayJakarta();
@@ -143,9 +166,19 @@ export default function SalesReturnsPage() {
       {lightbox && <ImageLightbox images={lightbox.images} index={lightbox.index} title={lightbox.title}
         onIndexChange={(index) => setLightbox((l) => l ? { ...l, index } : l)} onClose={() => setLightbox(null)} />}
 
+      {fixing && <SalesReturnFixSheet key={fixing.id} item={fixing} onClose={() => setFixing(null)}
+        onSaved={() => { setFixing(null); void loadList(); }} />}
+
+      {toFix.length > 0 && (
+        <Notice tone="warning" title={`${toFix.length} retur perlu diperbaiki`}
+          action={{ label: 'Perbaiki', icon: RotateCcw, onClick: () => setFixing(toFix[0]) }}>
+          Finance mengembalikan retur ini. Perbaiki sesuai catatan Finance lalu kirim ulang.
+        </Notice>
+      )}
+
       <p className="text-xs leading-relaxed text-muted-foreground">
         Isi tanggal transaksi retur dan nomor struk baru, lalu ambil masing-masing 1 foto struk lama dan baru. Nomor struk
-        lama boleh dikosongkan. Nama kamu dan waktu kirim tercatat otomatis.
+        lama boleh dikosongkan. Nama kamu dan waktu kirim tercatat otomatis. Retur selesai setelah diverifikasi Finance.
       </p>
 
       <section className="space-y-4 rounded-2xl border border-border bg-card p-4">
@@ -220,7 +253,7 @@ export default function SalesReturnsPage() {
       <Section title="Retur toko" meta={list.length ? `${list.length} terbaru` : undefined}>
         {loading ? <SkeletonBlocks count={3} className="h-16" /> : loadError ? <Notice tone="error">{loadError}</Notice> : list.length === 0 ? (
           <EmptyState icon={ReceiptText} title="Belum ada retur" description="Retur yang dikirim tim toko akan muncul di sini." />
-        ) : <ListGroup>{list.map((item) => <ReturnRow key={item.id} item={item} onOpen={() => setLightbox({
+        ) : <ListGroup>{list.map((item) => <ReturnRow key={item.id} item={item} onOpen={() => item.canFix ? setFixing(item) : setLightbox({
           title: item.newReceiptNumber ?? item.receiptNumber, index: 0, images: salesReturnPhotos(item),
         })} />)}</ListGroup>}
       </Section>

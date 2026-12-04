@@ -88,3 +88,9 @@
 .heatmap-bad {
   background-color: rgb(239 68 68);
 }
+/* CameraCapture self-timer: each second's number pops in (components/shared/CameraCapture.tsx). */
+@keyframes camera-tick {
+  0% { transform: scale(1.35); opacity: 0.4; }
+  35% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}

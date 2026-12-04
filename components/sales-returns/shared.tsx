@@ -18,13 +18,29 @@ import {
 } from '@/components/finance/petty-cash/shared';
 import { TD as OPS_TD, TH as OPS_TH } from '@/components/ops/petty-cash/shared';
 import type { KpiItem } from '@/components/finance/shared/sheet-kit';
+import { TONES } from '@/lib/status-theme';
 import {
+  SALES_RETURN_STATUS_LABEL,
+  SALES_RETURN_STATUS_TONE,
   fmtSalesReturnWhen,
   fmtTransactionDate,
   salesReturnPhotos,
   type SalesReturnRow,
+  type SalesReturnStatus,
   type SalesReturnSummary,
 } from '@/lib/sales-returns';
+
+// ─── Finance status ──────────────────────────────────────────────────────────
+
+/** The one chip for Finance's state of a return (colours: lib/status-theme.ts TONES). */
+export function SalesReturnStatusBadge({ status, className }: { status: SalesReturnStatus; className?: string }) {
+  return (
+    <span className={cn('inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+      TONES[SALES_RETURN_STATUS_TONE[status]].chip, className)}>
+      {SALES_RETURN_STATUS_LABEL[status]}
+    </span>
+  );
+}
 
 // ─── Debounce ────────────────────────────────────────────────────────────────
 
@@ -141,7 +157,7 @@ export function SalesReturnsTable({
   const v = VARIANT[variant];
 
   return (
-    <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-left">
+    <table className="w-full min-w-[1220px] border-separate border-spacing-0 text-left">
       <thead>
         <tr>
           <th className={cn(v.th, 'w-11 text-center')}>No</th>
@@ -152,6 +168,7 @@ export function SalesReturnsTable({
           <th className={cn(v.th, 'text-left')}>No. Struk Lama</th>
           <th className={cn(v.th, 'text-left')}>No. Struk Baru</th>
           <th className={cn(v.th, 'text-left')}>Diunggah Oleh</th>
+          <th className={cn(v.th, 'text-left')} title="Keputusan Finance">Status</th>
           <th className={cn(v.th, 'text-center')}>Foto Struk</th>
           {onOpenDetail && <th className={cn(v.th, 'text-center')}>Detail</th>}
         </tr>
@@ -187,6 +204,12 @@ export function SalesReturnsTable({
               {!r.newReceiptNumber && <span className="block text-[10px] text-amber-700">Arsip: {r.receiptNumber} · jenis belum tercatat</span>}
             </td>
             <td className={cn(v.td, 'whitespace-nowrap text-slate-600')}>{r.uploadedBy}</td>
+            <td className={cn(v.td, 'w-40 whitespace-nowrap')} title={r.financeComment ?? undefined}>
+              <SalesReturnStatusBadge status={r.financeStatus} />
+              {r.fixCount > 0 && (
+                <span className="block text-[10px] text-slate-500">Diperbaiki {r.fixCount}×</span>
+              )}
+            </td>
             <td className={cn(v.td, 'w-36 py-1')}>
               <span className="flex items-center justify-center gap-1">
                 {r.imageUrls.length === 0 ? (

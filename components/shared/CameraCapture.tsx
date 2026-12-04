@@ -22,14 +22,41 @@
 // from a top/bottom bar to a left/right rail on `landscape:` (Tailwind's
 // built-in orientation variant) so turning the phone sideways gives the
 // video strip more room instead of squeezing it between two full-width bars.
+//
+// Lighting + timer (2026-12-03): beside the shutter sit two buttons, each
+// opening a small panel over the bottom of the picture —
+//  - **Cahaya**: a brightness slider (−2 … +2 EV, Reset). The hook uses the
+//    camera's exposure compensation where it can, else a software gain that
+//    the preview and the saved photo share.
+//  - **Timer**: Off · 3 · 5 · 10 detik. The countdown buzzes each second
+//    where the phone allows (navigator.vibrate) and can be cancelled by a tap.
+// The header's flash button is the rear torch (only where the camera has
+// one) or, on the front camera, a white "screen flash" shown for a moment
+// while the photo is taken.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { useEffect, useRef, useState } from 'react';
-import { CameraOff, Check, Loader2, RotateCcw, SwitchCamera, Timer, TimerOff, X } from 'lucide-react';
+import {
+  CameraOff, Check, Flashlight, FlashlightOff, Loader2, RotateCcw, Sun, SwitchCamera, Timer, TimerOff, X, Zap, ZapOff,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useCameraCapture, type CameraFacingMode } from '@/lib/hooks/useCameraCapture';
 
-const TIMER_OPTIONS = [0, 3, 10] as const;
+const TIMER_OPTIONS = [0, 3, 5, 10] as const;
+/** How long the front camera's white screen shows before the frame is grabbed (lets exposure settle). */
+const SCREEN_FLASH_MS = 450;
+
+type Panel = 'light' | 'timer' | null;
+
+function formatEv(ev: number): string {
+  if (Math.abs(ev) < 0.05) return '0';
+  const text = Math.abs(ev).toLocaleString('id-ID', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  return `${ev > 0 ? '+' : '−'}${text}`;
+}
+
+function wait(ms: number) {
+  return new Promise<void>(resolve => setTimeout(resolve, ms));
+}
 
 interface CameraCaptureProps {
   open: boolean;
@@ -45,9 +72,14 @@ export default function CameraCapture({
 }: CameraCaptureProps) {
   const {
     videoRef, status, error, facingMode: liveFacingMode, start, stop, switchCamera, capture,
+    exposure, exposureControl, setExposure, previewFilter, torchSupported, torchOn, setTorch,
   } = useCameraCapture();
   const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
   const [capturing, setCapturing] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  // Front camera only: light the face with a white screen while the photo is taken.
+  const [screenFlash, setScreenFlash] = useState(false);
+  const [flashing, setFlashing] = useState(false);
 
   // Self-timer: seconds to wait after pressing the shutter (0 = off).
   const [timerSec, setTimerSec] = useState<number>(0);
@@ -69,6 +101,8 @@ export default function CameraCapture({
     } else {
       stop();
       clearCountdown();
+      setPanel(null);
+      setFlashing(false);
       setPreview(p => {
         if (p) URL.revokeObjectURL(p.url);
         return null;
@@ -92,26 +126,41 @@ export default function CameraCapture({
 
   if (!open) return null;
 
+  const frontCamera = liveFacingMode === 'user';
+
   async function doCapture() {
     setCapturing(true);
     try {
+      const useScreenFlash = frontCamera && screenFlash;
+      if (useScreenFlash) {
+        setFlashing(true);
+        await wait(SCREEN_FLASH_MS);
+      }
       const file = await capture();
+      if (useScreenFlash) setFlashing(false);
       if (file) {
         setPreview({ file, url: URL.createObjectURL(file) });
         stop();
       }
     } finally {
+      setFlashing(false);
       setCapturing(false);
     }
   }
 
+  function buzz() {
+    try { navigator.vibrate?.(40); } catch { /* not on this phone */ }
+  }
+
   function handleShutter() {
+    setPanel(null);
     if (timerSec <= 0) {
       void doCapture();
       return;
     }
     let remaining = timerSec;
     setCountdown(remaining);
+    buzz();
     countdownTimer.current = setInterval(() => {
       remaining -= 1;
       if (remaining <= 0) {
@@ -119,17 +168,23 @@ export default function CameraCapture({
         void doCapture();
       } else {
         setCountdown(remaining);
+        buzz();
       }
     }, 1000);
   }
 
-  function cycleTimer() {
-    const idx = TIMER_OPTIONS.indexOf(timerSec as (typeof TIMER_OPTIONS)[number]);
-    setTimerSec(TIMER_OPTIONS[(idx + 1) % TIMER_OPTIONS.length]);
+  function togglePanel(next: Exclude<Panel, null>) {
+    setPanel(p => (p === next ? null : next));
+  }
+
+  function handleFlash() {
+    if (frontCamera) setScreenFlash(v => !v);
+    else void setTorch(!torchOn);
   }
 
   function handleRetake() {
     clearCountdown();
+    setPanel(null);
     setPreview(p => {
       if (p) URL.revokeObjectURL(p.url);
       return null;
@@ -146,6 +201,7 @@ export default function CameraCapture({
 
   function handleClose() {
     clearCountdown();
+    setPanel(null);
     stop();
     setPreview(p => {
       if (p) URL.revokeObjectURL(p.url);
@@ -156,6 +212,10 @@ export default function CameraCapture({
 
   const counting = countdown !== null;
   const showCameraControls = status === 'streaming' && !preview && !counting;
+  // Front: the screen flash always works. Rear: only when the camera has a torch.
+  const flashAvailable = frontCamera || torchSupported;
+  const flashOn = frontCamera ? screenFlash : torchOn;
+  const exposureChanged = Math.abs(exposure) >= 0.05;
 
   return (
     <div
@@ -187,19 +247,22 @@ export default function CameraCapture({
         )}
 
         <div className="flex items-center gap-2 landscape:flex-col">
-          {showCameraControls && (
+          {showCameraControls && flashAvailable && (
             <button
               type="button"
-              onClick={cycleTimer}
-              aria-label={timerSec === 0 ? 'Aktifkan timer' : `Timer ${timerSec} detik`}
+              onClick={handleFlash}
+              aria-pressed={flashOn}
+              aria-label={frontCamera
+                ? (flashOn ? 'Matikan flash layar' : 'Nyalakan flash layar')
+                : (flashOn ? 'Matikan senter' : 'Nyalakan senter')}
               className={cn(
-                'flex h-9 min-w-9 items-center justify-center gap-1 rounded-full px-2 text-white active:scale-95',
-                timerSec === 0 ? 'bg-white/10' : 'bg-white/25',
+                'flex h-9 w-9 items-center justify-center rounded-full active:scale-95',
+                flashOn ? 'bg-amber-300 text-black' : 'bg-white/10 text-white',
               )}
             >
-              {timerSec === 0
-                ? <TimerOff className="h-5 w-5" />
-                : <><Timer className="h-4 w-4" /><span className="text-xs font-bold">{timerSec}s</span></>}
+              {frontCamera
+                ? (flashOn ? <Zap className="h-5 w-5" /> : <ZapOff className="h-5 w-5" />)
+                : (flashOn ? <Flashlight className="h-5 w-5" /> : <FlashlightOff className="h-5 w-5" />)}
             </button>
           )}
           {allowSwitchCamera && showCameraControls ? (
@@ -228,8 +291,76 @@ export default function CameraCapture({
             autoPlay
             playsInline
             muted
+            style={previewFilter ? { filter: previewFilter } : undefined}
             className={cn('h-full w-full object-contain', liveFacingMode === 'user' && 'scale-x-[-1]')}
           />
+        )}
+
+        {/* Cahaya / Timer panel — over the bottom of the picture, right above the shutter */}
+        {showCameraControls && panel && (
+          <div className="absolute inset-x-0 bottom-0 z-20 p-3">
+            <div className="mx-auto max-w-sm rounded-2xl bg-black/70 p-3 text-white backdrop-blur-sm">
+              {panel === 'light' ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-bold">
+                      <Sun className="h-4 w-4" />
+                      Kecerahan
+                      <span className="tabular-nums text-white/70">{exposureChanged ? `${formatEv(exposure)} EV` : 'Otomatis'}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setExposure(0)}
+                      disabled={!exposureChanged}
+                      className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold disabled:opacity-40 active:scale-95"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-center gap-2">
+                    <Sun className="h-3.5 w-3.5 shrink-0 text-white/60" aria-hidden="true" />
+                    <input
+                      type="range"
+                      min={exposureControl.min}
+                      max={exposureControl.max}
+                      step={exposureControl.step}
+                      value={exposure}
+                      onChange={e => setExposure(Number(e.target.value))}
+                      aria-label="Kecerahan"
+                      className="h-8 w-full cursor-pointer accent-white"
+                    />
+                    <Sun className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-white/60">
+                    Geser ke kanan bila foto terlalu gelap, ke kiri bila terlalu terang.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="flex items-center gap-1.5 text-xs font-bold">
+                    <Timer className="h-4 w-4" />
+                    Timer
+                  </p>
+                  <div className="mt-2 grid grid-cols-4 gap-2">
+                    {TIMER_OPTIONS.map(sec => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => { setTimerSec(sec); setPanel(null); }}
+                        aria-pressed={timerSec === sec}
+                        className={cn(
+                          'h-10 rounded-xl text-xs font-bold active:scale-95',
+                          timerSec === sec ? 'bg-white text-black' : 'bg-white/15 text-white',
+                        )}
+                      >
+                        {sec === 0 ? 'Off' : `${sec} dtk`}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         )}
 
         {status === 'starting' && !preview && (
@@ -244,12 +375,15 @@ export default function CameraCapture({
             type="button"
             onClick={clearCountdown}
             aria-label="Batalkan timer"
-            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/40"
+            className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3"
           >
-            <span className="flex h-28 w-28 items-center justify-center rounded-full bg-black/50 text-6xl font-bold tabular-nums text-white">
+            <span
+              key={countdown}
+              className="flex h-28 w-28 animate-[camera-tick_1s_ease-out] items-center justify-center rounded-full bg-black/55 text-6xl font-bold tabular-nums text-white"
+            >
               {countdown}
             </span>
-            <span className="text-xs font-semibold text-white/80">Ketuk untuk batal</span>
+            <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-semibold text-white/90">Ketuk untuk batal</span>
           </button>
         )}
 
@@ -267,6 +401,9 @@ export default function CameraCapture({
           </div>
         )}
       </div>
+
+      {/* Front-camera screen flash: the whole screen goes white while the frame is grabbed */}
+      {flashing && <div className="pointer-events-none fixed inset-0 z-[80] bg-white" aria-hidden="true" />}
 
       {/* Controls — a bottom bar in portrait, a right rail in landscape */}
       <div
@@ -296,19 +433,82 @@ export default function CameraCapture({
             </button>
           </>
         ) : (
-          <button
-            type="button"
-            onClick={handleShutter}
-            disabled={status !== 'streaming' || capturing || counting}
-            aria-label={timerSec > 0 ? `Ambil foto dengan timer ${timerSec} detik` : 'Ambil foto'}
-            className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white/80 disabled:opacity-40"
-          >
-            {capturing
-              ? <Loader2 className="h-6 w-6 animate-spin text-white" />
-              : <span className="h-12 w-12 rounded-full bg-white" />}
-          </button>
+          <>
+            <SideButton
+              label="Cahaya"
+              active={panel === 'light' || exposureChanged}
+              open={panel === 'light'}
+              hidden={!showCameraControls}
+              onClick={() => togglePanel('light')}
+              badge={exposureChanged ? formatEv(exposure) : null}
+            >
+              <Sun className="h-5 w-5" />
+            </SideButton>
+            <button
+              type="button"
+              onClick={handleShutter}
+              disabled={status !== 'streaming' || capturing || counting}
+              aria-label={timerSec > 0 ? `Ambil foto dengan timer ${timerSec} detik` : 'Ambil foto'}
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-4 border-white/80 disabled:opacity-40"
+            >
+              {capturing
+                ? <Loader2 className="h-6 w-6 animate-spin text-white" />
+                : <span className="h-12 w-12 rounded-full bg-white" />}
+            </button>
+            <SideButton
+              label="Timer"
+              active={panel === 'timer' || timerSec > 0}
+              open={panel === 'timer'}
+              hidden={!showCameraControls}
+              onClick={() => togglePanel('timer')}
+              badge={timerSec > 0 ? `${timerSec}s` : null}
+            >
+              {timerSec > 0 ? <Timer className="h-5 w-5" /> : <TimerOff className="h-5 w-5" />}
+            </SideButton>
+          </>
         )}
       </div>
     </div>
+  );
+}
+
+/** A round button beside the shutter (Cahaya / Timer); keeps its space while hidden so the shutter stays centred. */
+function SideButton({
+  label, active, open, hidden, onClick, badge, children,
+}: {
+  label: string;
+  active: boolean;
+  open: boolean;
+  hidden: boolean;
+  onClick: () => void;
+  badge: string | null;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      aria-label={badge ? `${label} (${badge})` : label}
+      className={cn(
+        'flex w-16 shrink-0 flex-col items-center gap-1 text-white active:scale-95',
+        hidden && 'invisible',
+      )}
+    >
+      <span
+        className={cn(
+          'relative flex h-11 w-11 items-center justify-center rounded-full',
+          open ? 'bg-white text-black' : active ? 'bg-white/25' : 'bg-white/10',
+        )}
+      >
+        {children}
+        {badge && (
+          <span className="absolute -right-1.5 -top-1 rounded-full bg-amber-300 px-1 text-[10px] font-bold leading-4 tabular-nums text-black">
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className="text-[10px] font-semibold text-white/80">{label}</span>
+    </button>
   );
 }

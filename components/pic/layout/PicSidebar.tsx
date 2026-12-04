@@ -3,8 +3,9 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
-import { CalendarCog, ClipboardCheck, KeyRound, LogOut, Smartphone, Store } from 'lucide-react';
+import { useSession } from 'next-auth/react';
+import { signOutAndForgetDevice } from '@/lib/client/sign-out';
+import { CalendarDays, ClipboardCheck, KeyRound, LogOut, Smartphone, Store } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { setEmployeeViewCookie } from '@/lib/pic-view';
 import {
@@ -17,7 +18,7 @@ import EmployeeLogoMark from '@/components/employee/EmployeeLogoMark';
 import UserAvatar from '@/components/shared/UserAvatar';
 
 const NAV = [
-  { href: '/pic', label: 'Manage Schedule', icon: CalendarCog, exact: true },
+  { href: '/pic', label: 'Jadwal Toko', icon: CalendarDays, exact: true },
   { href: '/pic/tasks', label: 'Tasks', icon: ClipboardCheck },
   { href: '/pic/settings', label: 'Settings', icon: KeyRound },
 ];
@@ -145,7 +146,7 @@ export default function PicSidebar({ collapsed = false }: Props) {
             {collapsed ? (
               <NavTooltip label={`${session?.user?.name ?? 'PIC'} · Logout`}>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
                 >
                   {session?.user?.name?.charAt(0).toUpperCase() ?? 'P'}
@@ -168,7 +169,7 @@ export default function PicSidebar({ collapsed = false }: Props) {
                   </p>
                 </div>
                 <button
-                  onClick={() => signOut({ callbackUrl: '/login' })}
+                  onClick={() => void signOutAndForgetDevice({ callbackUrl: '/login' })}
                   className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                   title="Log out"
                 >

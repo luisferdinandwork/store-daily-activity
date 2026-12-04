@@ -3,6 +3,7 @@ import { db } from '@/lib/db';
 import { and, desc, eq, lt } from 'drizzle-orm';
 import { notifications, users, employeeTypes, type Notification } from '@/lib/db/schema';
 import { isItOnlyArea } from '@/lib/db/utils/it-only-stores';
+import { pushNotifications } from '@/lib/db/utils/push';
 
 /**
  * Every active user directly assigned to `roleId` — no area scoping.
@@ -32,8 +33,24 @@ export interface CreateNotificationInput {
 // Drizzle (which treats it as UTC) 7 hours ahead — the bell then showed "just
 // now" for seven hours and sorted new notifications above genuinely newer ones.
 
+// Every notification is also sent as a web push to the user's phones / browsers
+// that allowed it (fire-and-forget — see lib/db/utils/push.ts).
+
+const PUSH_COLUMNS = {
+  id: notifications.id,
+  userId: notifications.userId,
+  type: notifications.type,
+  title: notifications.title,
+  body: notifications.body,
+  link: notifications.link,
+  relatedType: notifications.relatedType,
+  relatedId: notifications.relatedId,
+};
+export { PUSH_COLUMNS as NOTIFICATION_PUSH_COLUMNS };
+
 export async function createNotification(input: CreateNotificationInput): Promise<void> {
-  await db.insert(notifications).values({ ...input, createdAt: new Date() });
+  const rows = await db.insert(notifications).values({ ...input, createdAt: new Date() }).returning(PUSH_COLUMNS);
+  pushNotifications(rows);
 }
 
 export async function createNotificationsForUsers(
@@ -42,7 +59,11 @@ export async function createNotificationsForUsers(
 ): Promise<void> {
   if (!userIds.length) return;
   const createdAt = new Date();
-  await db.insert(notifications).values(userIds.map((userId) => ({ ...input, userId, createdAt })));
+  const rows = await db
+    .insert(notifications)
+    .values(userIds.map((userId) => ({ ...input, userId, createdAt })))
+    .returning(PUSH_COLUMNS);
+  pushNotifications(rows);
 }
 
 /**

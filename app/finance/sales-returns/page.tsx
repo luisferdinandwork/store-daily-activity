@@ -8,12 +8,19 @@ import PanelPageHeader from '@/components/shared/PanelPageHeader';
 // Filter and sort across the full result before pagination. Open a row to compare
 // old/new receipts side by side, with keyboard navigation across page boundaries.
 // Legacy submissions retain their unclassified receipt numbers/photos.
+//
+// Finance verifies every return here: the detail modal's panel decides
+// Verifikasi · Perlu Perbaikan (back to the store to fix) · Tolak. The status
+// chips filter by Finance's state; Menunggu Verifikasi / Perlu Perbaikan list
+// open work from every period (`?status=pending` is where the dashboard links).
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, FileSpreadsheet, RefreshCw, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { SalesReturnsTable, salesReturnKpis, useDebouncedValue } from '@/components/sales-returns/shared';
+import { TONES } from '@/lib/status-theme';
 import {
   KpiStrip,
   RangePicker,
@@ -22,10 +29,23 @@ import {
 } from '@/components/finance/shared/sheet-kit';
 import { StoreCombobox } from '@/components/shared/store-combobox';
 import { SalesReturnDetailModal } from '@/components/sales-returns/SalesReturnDetailModal';
-import { SALES_RETURN_SEARCH_MAX, SALES_RETURN_SORT_LABELS, type SalesReturnSortKey,
+import { SALES_RETURN_SEARCH_MAX, SALES_RETURN_SORT_LABELS, SALES_RETURN_STATUSES, SALES_RETURN_STATUS_LABEL,
+  SALES_RETURN_STATUS_TONE, isSalesReturnStatus, statusIgnoresPeriod, type SalesReturnReviewState, type SalesReturnSortKey,
+  type SalesReturnStatus,
   type SalesReturnRow, type SalesReturnsPage, type SalesReturnStoreOption } from '@/lib/sales-returns';
 
 export default function FinanceSalesReturnsPage() {
+  // useSearchParams needs a Suspense boundary for the static prerender.
+  return (
+    <Suspense fallback={null}>
+      <FinanceSalesReturns />
+    </Suspense>
+  );
+}
+
+function FinanceSalesReturns() {
+  const initialStatus = useSearchParams().get('status');
+  const [status, setStatus] = useState<SalesReturnStatus | null>(isSalesReturnStatus(initialStatus) ? initialStatus : null);
   const [range, setRange] = useState<DateRangeValue>(thisMonthRange);
   const [storeId, setStoreId] = useState<number | null>(null);
   const [areaId, setAreaId] = useState<number | null>(null);
@@ -49,6 +69,7 @@ export default function FinanceSalesReturnsPage() {
   if (storeId != null) query.set('storeId', String(storeId));
   if (q) query.set('q', q);
   if (areaId != null) query.set('areaId', String(areaId));
+  if (status) query.set('status', status);
   query.set('sort', sort.key);
   query.set('dir', sort.dir);
   const requestKey = `${query}#${reloadKey}`;
@@ -73,6 +94,12 @@ export default function FinanceSalesReturnsPage() {
             const index = pendingNavigation.current === 'first' ? 0 : body.rows.length - 1;
             setSelected(body.rows[index] ? { row: body.rows[index], position: (body.page - 1) * body.pageSize + index + 1 } : null);
             pendingNavigation.current = null;
+          } else {
+            // A reload after a decision: show the open return's fresh state if it's still listed.
+            setSelected((sel) => {
+              const fresh = sel && body.rows.find((r: SalesReturnRow) => r.id === sel.row.id);
+              return sel && fresh ? { ...sel, row: fresh } : sel;
+            });
           }
           // The server clamps a page past the end (rows vanished after a reload).
           if (body.page !== page) setPage(body.page);
@@ -111,8 +138,14 @@ export default function FinanceSalesReturnsPage() {
     setSearch(next);
     setPage(1);
   };
+  const changeStatus = (next: SalesReturnStatus | null) => {
+    closeDetail();
+    setStatus(next);
+    setPage(1);
+  };
   const clearFilters = () => {
     closeDetail();
+    setStatus(null);
     setAreaId(null);
     setStoreId(null);
     setSearch('');
@@ -120,7 +153,7 @@ export default function FinanceSalesReturnsPage() {
   };
 
   const rows = data?.rows ?? [];
-  const filtered = storeId != null || areaId != null || search.trim() !== '';
+  const filtered = storeId != null || areaId != null || search.trim() !== '' || status != null;
   const firstRow = data && data.matching > 0 ? (data.page - 1) * data.pageSize + 1 : 0;
   const lastRow = data ? (data.page - 1) * data.pageSize + rows.length : 0;
 
@@ -143,11 +176,19 @@ export default function FinanceSalesReturnsPage() {
     if (loading || !data) return;
     setSelected({ row, position: (data.page - 1) * data.pageSize + rows.findIndex((r) => r.id === row.id) + 1 });
   }
+  function onReviewed(id: number, review: SalesReturnReviewState | null) {
+    if (review) setSelected((sel) => sel && sel.row.id === id ? { ...sel, row: { ...sel.row, ...review } } : sel);
+    setReloadKey((k) => k + 1);
+  }
   function navigate(direction: -1 | 1) {
     if (!selected || !data || loading) return;
+    const offset = (data.page - 1) * data.pageSize;
     const index = rows.findIndex((r) => r.id === selected.row.id);
-    const next = rows[index + direction];
-    if (next) setSelected({ row: next, position: selected.position + direction });
+    // The open return may have left the list (decided while filtering by state):
+    // then the row now in its place is the next one.
+    const nextIndex = index !== -1 ? index + direction : selected.position - 1 - offset + (direction === 1 ? 0 : -1);
+    const next = rows[nextIndex];
+    if (next) setSelected({ row: next, position: offset + nextIndex + 1 });
     else if (data.page + direction >= 1 && data.page + direction <= data.totalPages) {
       pendingNavigation.current = direction === 1 ? 'first' : 'last';
       setPage(data.page + direction);
@@ -155,6 +196,7 @@ export default function FinanceSalesReturnsPage() {
     }
   }
   const activeChips = [
+    ...(status ? [{ key: 'status', label: SALES_RETURN_STATUS_LABEL[status], clear: () => changeStatus(null) }] : []),
     ...(areaId != null ? [{ key: 'area', label: data?.areas.find((a) => a.id === areaId)?.name ?? 'Area', clear: () => changeArea(null) }] : []),
     ...(storeId != null ? [{ key: 'store', label: stores.find((s) => s.id === storeId)?.storeNo ?? 'Toko', clear: () => changeStore(null) }] : []),
     ...(search.trim() ? [{ key: 'search', label: `Cari: ${search.trim()}`, clear: () => changeSearch('') }] : []),
@@ -163,7 +205,7 @@ export default function FinanceSalesReturnsPage() {
   return (
     <div className="min-h-full bg-slate-50">
       {selected && data && <SalesReturnDetailModal row={selected.row} position={selected.position}
-        total={data.matching} busy={loading} error={error} onNavigate={navigate} onClose={closeDetail} />}
+        total={data.matching} detached={!loading && !rows.some((r) => r.id === selected.row.id)} busy={loading} error={error} onNavigate={navigate} onClose={closeDetail} onReviewed={onReviewed} />}
 
       {/* Header */}
       <PanelPageHeader
@@ -192,6 +234,25 @@ export default function FinanceSalesReturnsPage() {
 
         {/* Filters */}
         <div className="rounded-lg border border-slate-200 bg-white">
+          <div role="tablist" aria-label="Status Finance" className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 p-2">
+            {([null, ...SALES_RETURN_STATUSES] as const).map((st) => {
+              const active = status === st;
+              const count = st ? data?.summary.statusCounts[st] : undefined;
+              return (
+                <button key={st ?? 'all'} type="button" role="tab" aria-selected={active} onClick={() => changeStatus(st)}
+                  className={cn('flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition',
+                    active
+                      ? st ? TONES[SALES_RETURN_STATUS_TONE[st]].chip : 'border-slate-800 bg-slate-800 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50')}>
+                  {st ? SALES_RETURN_STATUS_LABEL[st] : 'Semua'}
+                  {count != null && <span className={cn('rounded-full px-1.5 tabular-nums', active ? 'bg-white/70' : 'bg-slate-100')}>{count}</span>}
+                </button>
+              );
+            })}
+            {statusIgnoresPeriod(status) && (
+              <span className="ml-1 text-[11px] text-slate-500">Semua periode — retur yang belum selesai tampil kapan pun dikirim.</span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2 p-2">
             <div className="relative min-w-[220px] flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -322,7 +383,9 @@ export default function FinanceSalesReturnsPage() {
             <p className="text-[11px] text-slate-500">
               Tanggal = saat karyawan mengunggah struk, dan <span className="font-semibold">Diunggah Oleh</span> adalah
               akun yang login saat itu; keduanya tercatat otomatis. Klik baris atau Detail untuk membandingkan
-              struk lama dan baru. Gunakan tombol ← / → untuk berpindah retur sesuai filter dan urutan.
+              struk lama dan baru lalu memutuskan <span className="font-semibold">Verifikasi</span>,{' '}
+              <span className="font-semibold">Perlu Perbaikan</span> (kembali ke toko) atau{' '}
+              <span className="font-semibold">Tolak</span>. Gunakan tombol ← / → untuk berpindah retur sesuai filter dan urutan.
             </p>
           </>
         ) : null}

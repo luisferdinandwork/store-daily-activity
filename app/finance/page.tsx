@@ -9,6 +9,7 @@ import PanelPageHeader from '@/components/shared/PanelPageHeader';
 //   1. Pending petty-cash transactions (awaiting approval)
 //   2. Daily reports that need verification (status = 'submitted')
 //   3. Open issues routed to Finance role
+//   4. Sales returns waiting on Finance's verification
 //
 // Each card links to its dedicated Finance sub-page.
 // Data is fetched from dedicated Finance API routes (to be implemented).
@@ -20,6 +21,7 @@ import {
   ArrowRight,
   Coins,
   FileText,
+  ReceiptText,
   RefreshCw,
   Store,
   Wallet,
@@ -33,6 +35,7 @@ type DashboardData = {
   pendingPettyCash: number;
   pendingDailyReports: number;
   openIssues: number;
+  pendingSalesReturns: number;
 };
 
 // ─── Summary card ─────────────────────────────────────────────────────────────
@@ -142,9 +145,9 @@ export default function FinanceDashboardPage() {
         )}
 
         {/* Summary cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {loading ? (
-            Array.from({ length: 3 }).map((_, i) => (
+            Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="h-44 animate-pulse rounded-2xl bg-slate-100" />
             ))
           ) : (
@@ -171,6 +174,14 @@ export default function FinanceDashboardPage() {
                 value={data?.openIssues ?? 0}
                 href="/finance/issues"
                 accent="bg-amber-50 text-amber-600"
+                urgent
+              />
+              <SummaryCard
+                icon={ReceiptText}
+                label="Sales Return menunggu verifikasi"
+                value={data?.pendingSalesReturns ?? 0}
+                href="/finance/sales-returns?status=pending"
+                accent="bg-violet-50 text-violet-600"
                 urgent
               />
             </>
